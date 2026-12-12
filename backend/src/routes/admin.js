@@ -1,0 +1,463 @@
+const router = require('express').Router();
+const { query, tx } = require('../db');
+const { auth } = require('../middleware/auth');
+const { requireRole } = require('../middleware/requireRole');
+const { AppError, ah } = require('../middleware/errorHandler');
+const { parsePaging } = require('../lib/codes');
+const { sendCsv } = require('../lib/csv');
+const { gradeFor, round2 } = require('../lib/grading');
+const clash = require('../lib/clash');
+const X = require('../lib/examLogic');
+const courses = require('./courses');
+
+const admin = requireRole('admin');
+router.use(auth);
+
+/* ---------------- Dashboard ---------------- */
+router.get('/stats', admin, ah(async (req, res) => {
+  const [students, ch, today, full] = await Promise.all([
+    query(`SELECT count(*)::int AS n FROM users WHERE role = 'student'`),
+    query(`SELECT status, count(*)::int AS n FROM challans GROUP BY status`),
+    query(`SELECT count(*)::int AS n FROM registrations
+            WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date = (now() AT TIME ZONE 'Asia/Karachi')::date
+              AND status IN ('registered','waitlisted')`),
+    query(`SELECT id, code, title, semester, total_seats, enrolled_count, total_seats - enrolled_count AS remaining
+             FROM courses WHERE total_seats - enrolled_count <= 2 OR enrolled_count >= 0.8 * total_seats
+            ORDER BY remaining, code`),
+  ]);
+  const c = Object.fromEntries(ch.rows.map((r) => [r.status, r.n]));
+  res.json({
+    totalStudents: students.rows[0].n,
+    challans: { paid: c.paid || 0, unpaid: c.generated || 0, rejected: c.rejected || 0 },
+    registrationsToday: today.rows[0].n,
+    nearlyFullCourses: full.rows.map((r) => ({
+      id: r.id, code: r.code, title: r.title, semester: r.semester, totalSeats: r.total_seats,
+      enrolledCount: r.enrolled_count, remainingSeats: r.remaining,
+    })),
+  });
+}));
+
+/* ---------------- Students ---------------- */
+router.get('/students', admin, ah(async (req, res) => {
+  const { page, limit, offset } = parsePaging(req.query);
+  const s = `%${String(req.query.search || '').trim()}%`;
+  const { rows } = await query(
+    `SELECT u.id, u.name, u.roll_number, u.email, u.semester, u.program, u.fee_defaulter,
+            ch.status AS fee_status, count(*) OVER()::int AS total
+       FROM users u LEFT JOIN challans ch ON ch.student_id = u.id
+      WHERE u.role = 'student' AND (u.name ILIKE $1 OR u.roll_number ILIKE $1)
+      ORDER BY u.roll_number LIMIT $2 OFFSET $3`, [s, limit, offset]);
+  res.json({
+    page, limit, total: rows[0] ? rows[0].total : 0,
+    items: rows.map((u) => ({ id: u.id, name: u.name, rollNumber: u.roll_number, email: u.email, semester: u.semester,
+      program: u.program, feeDefaulter: u.fee_defaulter, feeStatus: u.fee_status })),
+  });
+}));
+
+/* ---------------- Courses ---------------- */
+const courseShape = (c) => ({
+  id: c.id, code: c.code, title: c.title, creditHours: c.credit_hours, semester: c.semester, department: c.department,
+  totalSeats: c.total_seats, enrolledCount: c.enrolled_count, remainingSeats: c.total_seats - c.enrolled_count,
+  waitlisted: c.waitlisted != null ? Number(c.waitlisted) : undefined,
+});
+
+// lightweight list for dropdowns (admin + teacher)
+router.get('/course-options', requireRole('admin', 'teacher'), ah(async (req, res) => {
+  const { rows } = await query('SELECT id, code, title, semester FROM courses ORDER BY semester, code');
+  res.json({ courses: rows });
+}));
+
+router.get('/courses', admin, ah(async (req, res) => {
+  const { page, limit, offset } = parsePaging(req.query);
+  const s = `%${String(req.query.search || '').trim()}%`;
+  const sem = parseInt(req.query.semester, 10) || null;
+  const { rows } = await query(
+    `SELECT c.*, (SELECT count(*) FROM registrations r WHERE r.course_id = c.id AND r.status = 'waitlisted') AS waitlisted,
+            count(*) OVER()::int AS total
+       FROM courses c WHERE (c.code ILIKE $1 OR c.title ILIKE $1) AND ($4::int IS NULL OR c.semester = $4)
+      ORDER BY c.semester, c.code LIMIT $2 OFFSET $3`, [s, limit, offset, sem]);
+  res.json({ page, limit, total: rows[0] ? rows[0].total : 0, items: rows.map(courseShape) });
+}));
+
+function courseInput(b, partial) {
+  const out = {};
+  if (!partial || b.code !== undefined) {
+    out.code = String(b.code || '').trim().toUpperCase();
+    if (!/^[A-Z]{2,5}\d{3}$/.test(out.code)) throw new AppError(400, 'BAD_INPUT', 'Course code must look like CSC123.');
+  }
+  if (!partial || b.title !== undefined) {
+    out.title = String(b.title || '').trim();
+    if (!out.title) throw new AppError(400, 'BAD_INPUT', 'Title is required.');
+  }
+  for (const [k, col, min, max] of [['creditHours', 'credit_hours', 1, 6], ['semester', 'semester', 1, 8], ['totalSeats', 'total_seats', 0, 1000]]) {
+    if (!partial || b[k] !== undefined) {
+      const v = parseInt(b[k], 10);
+      if (Number.isNaN(v) || v < min || v > max) throw new AppError(400, 'BAD_INPUT', `${k} must be between ${min} and ${max}.`);
+      out[col] = v;
+    }
+  }
+  if (b.department !== undefined) out.department = String(b.department || '').trim() || null;
+  return out;
+}
+
+router.post('/courses', admin, ah(async (req, res) => {
+  const c = courseInput(req.body || {}, false);
+  try {
+    const { rows } = await query(
+      `INSERT INTO courses (code, title, credit_hours, semester, department, total_seats)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [c.code, c.title, c.credit_hours, c.semester, c.department || 'Computing', c.total_seats]);
+    courses.invalidate();
+    res.status(201).json({ course: courseShape(rows[0]) });
+  } catch (e) {
+    if (e.code === '23505') throw new AppError(409, 'DUPLICATE', `Course ${c.code} already exists.`);
+    throw e;
+  }
+}));
+
+router.patch('/courses/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const c = courseInput(req.body || {}, true);
+  delete c.code; delete c.semester; // code and semester are fixed once registrations exist
+  const keys = Object.keys(c);
+  if (!keys.length) throw new AppError(400, 'BAD_INPUT', 'Nothing to update.');
+  const course = await tx(async (db) => {
+    const { rows: [cur] } = await db.query('SELECT * FROM courses WHERE id = $1 FOR UPDATE', [id]);
+    if (!cur) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+    if (c.total_seats !== undefined && c.total_seats < cur.enrolled_count) {
+      throw new AppError(422, 'SEATS_BELOW_ENROLLED', `Seats cannot be lower than the ${cur.enrolled_count} students already enrolled.`);
+    }
+    const sets = keys.map((k, i) => `${k} = $${i + 2}`).join(', ');
+    const { rows } = await db.query(`UPDATE courses SET ${sets} WHERE id = $1 RETURNING *`, [id, ...keys.map((k) => c[k])]);
+    return rows[0];
+  });
+  courses.invalidate();
+  res.json({ course: courseShape(course) });
+}));
+
+async function courseRegs(id) {
+  const { rows: [course] } = await query('SELECT id, code, title, total_seats, enrolled_count FROM courses WHERE id = $1', [id]);
+  if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+  const { rows } = await query(
+    `SELECT r.id, r.status, r.created_at, u.roll_number, u.name, u.program, u.semester
+       FROM registrations r JOIN users u ON u.id = r.student_id
+      WHERE r.course_id = $1 ORDER BY r.status, r.created_at`, [id]);
+  return { course, rows };
+}
+
+router.get('/courses/:id/registrations', admin, ah(async (req, res) => {
+  const { course, rows } = await courseRegs(parseInt(req.params.id, 10) || 0);
+  res.json({
+    course: { id: course.id, code: course.code, title: course.title, totalSeats: course.total_seats, enrolledCount: course.enrolled_count },
+    items: rows.map((r) => ({ id: r.id, status: r.status, createdAt: r.created_at, rollNumber: r.roll_number, name: r.name, program: r.program })),
+  });
+}));
+
+router.get('/courses/:id/registrations.csv', admin, ah(async (req, res) => {
+  const { course, rows } = await courseRegs(parseInt(req.params.id, 10) || 0);
+  sendCsv(res, `${course.code}_registrations.csv`, [
+    { label: 'Roll Number', key: 'roll_number' }, { label: 'Name', key: 'name' }, { label: 'Program', key: 'program' },
+    { label: 'Status', key: 'status' }, { label: 'Registered At', key: 'created_at' },
+  ], rows);
+}));
+
+/* ---------------- Challans ---------------- */
+router.get('/challans', admin, ah(async (req, res) => {
+  const { page, limit, offset } = parsePaging(req.query);
+  const s = `%${String(req.query.search || '').trim()}%`;
+  const status = ['generated', 'paid', 'rejected'].includes(req.query.status) ? req.query.status : null;
+  const { rows } = await query(
+    `SELECT ch.id, ch.challan_number, ch.term, ch.amount, ch.due_date, ch.status, ch.paid_at,
+            u.roll_number, u.name, count(*) OVER()::int AS total
+       FROM challans ch JOIN users u ON u.id = ch.student_id
+      WHERE ($1::text IS NULL OR ch.status = $1) AND (ch.challan_number ILIKE $2 OR u.roll_number ILIKE $2 OR u.name ILIKE $2)
+      ORDER BY ch.challan_number LIMIT $3 OFFSET $4`, [status, s, limit, offset]);
+  res.json({
+    page, limit, total: rows[0] ? rows[0].total : 0,
+    items: rows.map((c) => ({ id: c.id, challanNumber: c.challan_number, term: c.term, amount: c.amount, dueDate: c.due_date,
+      status: c.status, paidAt: c.paid_at, rollNumber: c.roll_number, name: c.name })),
+  });
+}));
+
+router.patch('/challans/:id/reject', admin, ah(async (req, res) => {
+  const { rows } = await query(
+    `UPDATE challans SET status = 'rejected' WHERE id = $1 AND status <> 'rejected' RETURNING id, challan_number, status`,
+    [parseInt(req.params.id, 10) || 0]);
+  if (!rows[0]) throw new AppError(404, 'NOT_FOUND', 'Challan not found or already rejected.');
+  res.json({ challan: { id: rows[0].id, challanNumber: rows[0].challan_number, status: rows[0].status } });
+}));
+
+/* ---------------- Registration windows + slots ---------------- */
+router.get('/windows', admin, ah(async (req, res) => {
+  const [{ rows }, { rows: s }] = await Promise.all([
+    query('SELECT semester, start_time, end_time, is_open FROM registration_windows ORDER BY semester'),
+    query(`SELECT value FROM settings WHERE key = 'enforce_slots'`),
+  ]);
+  res.json({
+    windows: rows.map((w) => ({ semester: w.semester, opensAt: w.start_time, closesAt: w.end_time, isOpen: w.is_open })),
+    enforceSlots: s[0] ? s[0].value === 'true' : false,
+  });
+}));
+
+router.patch('/window', admin, ah(async (req, res) => {
+  const semester = parseInt(req.body && req.body.semester, 10);
+  const isOpen = !!(req.body && req.body.isOpen);
+  const { rows } = await query(
+    'UPDATE registration_windows SET is_open = $2 WHERE semester = $1 RETURNING semester, is_open', [semester, isOpen]);
+  if (!rows[0]) throw new AppError(404, 'NOT_FOUND', `No registration window for semester ${semester}.`);
+  res.json({ semester: rows[0].semester, isOpen: rows[0].is_open, message: `Semester ${semester} window ${isOpen ? 'opened' : 'closed'}.` });
+}));
+
+router.patch('/settings/enforce-slots', admin, ah(async (req, res) => {
+  const v = req.body && (req.body.value === true || req.body.value === 'true') ? 'true' : 'false';
+  await query(`INSERT INTO settings (key, value) VALUES ('enforce_slots', $1) ON CONFLICT (key) DO UPDATE SET value = $1`, [v]);
+  res.json({ enforceSlots: v === 'true' });
+}));
+
+/* ---------------- Exams + date sheet ---------------- */
+router.get('/exams', admin, ah(async (req, res) => {
+  const ctx = await clash.loadContext({ query });
+  const { byExam } = clash.allClashes(ctx);
+  const { rows } = await query(
+    `SELECT e.id, e.course_id, c.code, c.title AS course_title, c.semester, e.title, e.type, e.date, e.start_time,
+            e.duration_minutes, e.room, e.total_marks, e.opens_at, e.closes_at, e.is_date_sheet_published,
+            e.is_result_published, e.is_revised, jsonb_array_length(e.questions) AS question_count,
+            (SELECT count(*) FROM exam_attempts a WHERE a.exam_id = e.id)::int AS attempts,
+            (SELECT count(*) FROM exam_attempts a WHERE a.exam_id = e.id AND a.status <> 'in_progress')::int AS graded
+       FROM exams e JOIN courses c ON c.id = e.course_id
+      ORDER BY e.type = 'quiz', e.date, e.start_time, e.opens_at, c.code`);
+  const items = rows.map((e) => ({
+    id: e.id, courseId: e.course_id, courseCode: e.code, courseTitle: e.course_title, semester: e.semester, title: e.title,
+    type: e.type, date: e.date, startTime: e.start_time ? String(e.start_time).slice(0, 5) : null,
+    durationMinutes: e.duration_minutes, room: e.room, totalMarks: e.total_marks, opensAt: e.opens_at, closesAt: e.closes_at,
+    isDateSheetPublished: e.is_date_sheet_published, isResultPublished: e.is_result_published, isRevised: e.is_revised,
+    questionCount: e.question_count, attempts: e.attempts, graded: e.graded, clashes: byExam[e.id] || [],
+  }));
+  res.json({
+    dateSheet: items.filter((i) => i.type !== 'quiz'),
+    quizzes: items.filter((i) => i.type === 'quiz'),
+    dateSheetPublished: items.some((i) => i.type !== 'quiz' && i.isDateSheetPublished),
+  });
+}));
+
+function dateSheetInput(b, partial) {
+  const o = {};
+  if (!partial || b.courseId !== undefined) { o.course_id = parseInt(b.courseId, 10); if (!o.course_id) throw new AppError(400, 'BAD_INPUT', 'Course is required.'); }
+  if (!partial || b.type !== undefined) { o.type = b.type; if (!['midterm', 'final'].includes(o.type)) throw new AppError(400, 'BAD_INPUT', 'Type must be midterm or final.'); }
+  if (!partial || b.date !== undefined) { o.date = String(b.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(o.date)) throw new AppError(400, 'BAD_INPUT', 'Date must be YYYY-MM-DD.'); }
+  if (!partial || b.startTime !== undefined) { o.start_time = String(b.startTime || '').slice(0, 5); if (!/^\d{2}:\d{2}$/.test(o.start_time)) throw new AppError(400, 'BAD_INPUT', 'Start time must be HH:MM.'); }
+  if (!partial || b.durationMinutes !== undefined) { o.duration_minutes = parseInt(b.durationMinutes, 10); if (!(o.duration_minutes > 0 && o.duration_minutes <= 600)) throw new AppError(400, 'BAD_INPUT', 'Duration must be 1–600 minutes.'); }
+  if (!partial || b.room !== undefined) { o.room = String(b.room || '').trim(); if (!o.room) throw new AppError(400, 'BAD_INPUT', 'Room is required.'); }
+  if (!partial || b.totalMarks !== undefined) { o.total_marks = parseInt(b.totalMarks, 10); if (!(o.total_marks > 0)) throw new AppError(400, 'BAD_INPUT', 'Total marks must be positive.'); }
+  if (b.title !== undefined) o.title = String(b.title || '').trim();
+  return o;
+}
+
+function quizInput(b) {
+  const courseId = parseInt(b.courseId, 10);
+  const title = String(b.title || '').trim();
+  const duration = parseInt(b.durationMinutes, 10);
+  const opensAt = new Date(b.opensAt), closesAt = new Date(b.closesAt);
+  if (!courseId) throw new AppError(400, 'BAD_INPUT', 'Course is required.');
+  if (!title) throw new AppError(400, 'BAD_INPUT', 'Title is required.');
+  if (!(duration > 0 && duration <= 300)) throw new AppError(400, 'BAD_INPUT', 'Duration must be 1–300 minutes.');
+  if (Number.isNaN(opensAt.getTime()) || Number.isNaN(closesAt.getTime()) || closesAt <= opensAt) {
+    throw new AppError(400, 'BAD_INPUT', 'Provide a valid open time and a close time after it.');
+  }
+  const qs = Array.isArray(b.questions) ? b.questions : [];
+  if (qs.length < 10) throw new AppError(400, 'BAD_INPUT', `An online exam needs at least 10 questions (got ${qs.length}).`);
+  const questions = qs.map((q, i) => {
+    const text = String(q.text || '').trim();
+    const options = Array.isArray(q.options) ? q.options.map((o) => String(o || '').trim()) : [];
+    const correctIndex = parseInt(q.correctIndex, 10);
+    const marks = Number(q.marks || 1);
+    if (!text || options.length !== 4 || options.some((o) => !o)) throw new AppError(400, 'BAD_INPUT', `Question ${i + 1} needs text and 4 options.`);
+    if (!(correctIndex >= 0 && correctIndex < 4)) throw new AppError(400, 'BAD_INPUT', `Question ${i + 1} needs a correct option.`);
+    if (!(marks > 0)) throw new AppError(400, 'BAD_INPUT', `Question ${i + 1} marks must be positive.`);
+    return { text, options, correctIndex, marks };
+  });
+  return { courseId, title, duration, opensAt, closesAt, questions, total: questions.reduce((s, q) => s + q.marks, 0) };
+}
+
+// Create date-sheet entry (admin) or online quiz (admin/teacher)
+router.post('/exams', requireRole('admin', 'teacher'), ah(async (req, res) => {
+  const b = req.body || {};
+  if (b.type === 'quiz') {
+    const q = quizInput(b);
+    const { rows: [c] } = await query('SELECT id FROM courses WHERE id = $1', [q.courseId]);
+    if (!c) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+    const { rows } = await query(
+      `INSERT INTO exams (course_id, title, type, duration_minutes, total_marks, questions, opens_at, closes_at)
+       VALUES ($1,$2,'quiz',$3,$4,$5,$6,$7) RETURNING id`,
+      [q.courseId, q.title, q.duration, q.total, JSON.stringify(q.questions), q.opensAt, q.closesAt]);
+    return res.status(201).json({ id: rows[0].id, message: `Online exam "${q.title}" created with ${q.questions.length} questions.` });
+  }
+  if (req.user.role !== 'admin') throw new AppError(403, 'FORBIDDEN', 'Only the admin can edit the date sheet.');
+  const o = dateSheetInput(b, false);
+  const out = await tx(async (db) => {
+    await db.query('LOCK TABLE exams IN SHARE ROW EXCLUSIVE MODE'); // serialize date-sheet edits
+    const { rows: [course] } = await db.query('SELECT id, code, title, semester FROM courses WHERE id = $1', [o.course_id]);
+    if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+    const ctx = await clash.loadContext(db);
+    const conflicts = clash.conflictsFor({ ...o, code: course.code, semester: course.semester }, ctx);
+    if (conflicts.length) throw new AppError(409, 'CLASH', 'This entry clashes with the date sheet.', { conflicts });
+    const published = ctx.entries.length > 0 && (await db.query(
+      `SELECT bool_or(is_date_sheet_published) AS p FROM exams WHERE type IN ('midterm','final')`)).rows[0].p;
+    const title = o.title || `${o.type === 'final' ? 'Final' : 'Midterm'} Exam - ${course.title}`;
+    const { rows: [e] } = await db.query(
+      `INSERT INTO exams (course_id, title, type, date, start_time, duration_minutes, room, total_marks, is_date_sheet_published, is_revised)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING id`,
+      [o.course_id, title, o.type, o.date, o.start_time, o.duration_minutes, o.room, o.total_marks, !!published]);
+    if (published) await notifyCourse(db, o.course_id, `Date sheet revised: ${course.code} ${o.type} added on ${o.date} at ${o.start_time} in ${o.room}.`);
+    return { id: e.id };
+  });
+  res.status(201).json({ ...out, message: 'Date sheet entry created.' });
+}));
+
+async function notifyCourse(db, courseId, message) {
+  await db.query(
+    `INSERT INTO notifications (student_id, message)
+     SELECT student_id, $2 FROM registrations WHERE course_id = $1 AND status = 'registered'`, [courseId, message]);
+}
+
+router.patch('/exams/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const o = dateSheetInput(req.body || {}, true);
+  const out = await tx(async (db) => {
+    await db.query('LOCK TABLE exams IN SHARE ROW EXCLUSIVE MODE');
+    const { rows: [cur] } = await db.query(
+      `SELECT e.*, c.code, c.semester FROM exams e JOIN courses c ON c.id = e.course_id WHERE e.id = $1`, [id]);
+    if (!cur) throw new AppError(404, 'NOT_FOUND', 'Exam not found.');
+    if (cur.type === 'quiz') throw new AppError(400, 'BAD_INPUT', 'Online exams cannot be edited here.');
+    const next = { ...cur, ...o };
+    let course = { code: cur.code, semester: cur.semester };
+    if (o.course_id && o.course_id !== cur.course_id) {
+      const { rows: [c] } = await db.query('SELECT code, semester FROM courses WHERE id = $1', [o.course_id]);
+      if (!c) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+      course = c;
+    }
+    const ctx = await clash.loadContext(db);
+    const conflicts = clash.conflictsFor({ ...next, id, code: course.code, semester: course.semester }, ctx);
+    if (conflicts.length) throw new AppError(409, 'CLASH', 'This change clashes with the date sheet.', { conflicts });
+    const revised = !!cur.is_date_sheet_published;
+    const { rows: [e] } = await db.query(
+      `UPDATE exams SET course_id = $2, title = $3, type = $4, date = $5, start_time = $6, duration_minutes = $7,
+              room = $8, total_marks = $9, is_revised = is_revised OR $10 WHERE id = $1 RETURNING *`,
+      [id, next.course_id, next.title, next.type, next.date, next.start_time, next.duration_minutes, next.room, next.total_marks, revised]);
+    if (revised) {
+      await notifyCourse(db, e.course_id,
+        `Date sheet revised: ${course.code} ${e.type} moved to ${e.date} at ${String(e.start_time).slice(0, 5)} in ${e.room}.`);
+    }
+    return { id: e.id, revised };
+  });
+  res.json({ ...out, message: out.revised ? 'Entry updated, marked Revised and students notified.' : 'Entry updated.' });
+}));
+
+router.patch('/datesheet/publish', admin, ah(async (req, res) => {
+  const out = await tx(async (db) => {
+    await db.query('LOCK TABLE exams IN SHARE ROW EXCLUSIVE MODE');
+    const ctx = await clash.loadContext(db);
+    const { list } = clash.allClashes(ctx);
+    if (list.length) {
+      throw new AppError(409, 'CLASH', `Cannot publish: ${list.length} clash(es) found. Fix them and publish again.`, { conflicts: list });
+    }
+    const { rowCount } = await db.query(
+      `UPDATE exams SET is_date_sheet_published = true WHERE type IN ('midterm','final')`);
+    return { published: rowCount };
+  });
+  res.json({ ...out, message: `Date sheet published (${out.published} entries).` });
+}));
+
+/* ---------------- Results ---------------- */
+router.patch('/results/publish', admin, ah(async (req, res) => {
+  const examId = parseInt(req.body && req.body.examId, 10);
+  const out = await tx(async (db) => {
+    const { rows: [exam] } = await db.query(
+      `SELECT e.*, c.code, c.title AS course_title, c.credit_hours, c.semester
+         FROM exams e JOIN courses c ON c.id = e.course_id WHERE e.id = $1 FOR UPDATE OF e`, [examId]);
+    if (!exam) throw new AppError(404, 'NOT_FOUND', 'Exam not found.');
+    await X.finalizeAllExpired(db, exam);
+    const { rows: attempts } = await db.query(
+      `SELECT student_id, score FROM exam_attempts WHERE exam_id = $1 AND status <> 'in_progress'`, [examId]);
+    const total = X.totalMarks(exam);
+    for (const a of attempts) {
+      const g = gradeFor(a.score, total);
+      await db.query(
+        `INSERT INTO results (student_id, exam_id, course_code, course_title, credit_hours, semester, marks, total_marks,
+                              grade, grade_points, source, published_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'exam',now())
+         ON CONFLICT (student_id, exam_id) DO UPDATE SET marks = EXCLUDED.marks, total_marks = EXCLUDED.total_marks,
+              grade = EXCLUDED.grade, grade_points = EXCLUDED.grade_points, published_at = now()`,
+        [a.student_id, examId, exam.code, exam.course_title, exam.credit_hours, exam.semester, a.score, total, g.grade, g.gradePoints]);
+    }
+    await db.query('UPDATE exams SET is_result_published = true WHERE id = $1', [examId]);
+    return { published: attempts.length, examTitle: exam.title };
+  });
+  res.json({ ...out, message: `Results published for ${out.examTitle} (${out.published} students).` });
+}));
+
+function resultFilter(q) {
+  const examId = parseInt(q.examId, 10) || null;
+  const courseCode = q.courseCode ? String(q.courseCode).trim().toUpperCase() : null;
+  if (!examId && !courseCode) throw new AppError(400, 'BAD_INPUT', 'Provide examId or courseCode.');
+  return { examId, courseCode };
+}
+
+async function resultRows({ examId, courseCode }) {
+  const { rows } = await query(
+    `SELECT r.id, r.course_code, r.course_title, r.semester, r.marks, r.total_marks, r.grade, r.grade_points, r.source,
+            r.published_at, u.roll_number, u.name
+       FROM results r JOIN users u ON u.id = r.student_id
+      WHERE ($1::int IS NULL OR r.exam_id = $1) AND ($2::text IS NULL OR r.course_code = $2)
+      ORDER BY u.roll_number`, [examId, courseCode]);
+  return rows;
+}
+
+router.get('/results', admin, ah(async (req, res) => {
+  const rows = await resultRows(resultFilter(req.query));
+  res.json({ items: rows.map((r) => ({ id: r.id, rollNumber: r.roll_number, name: r.name, courseCode: r.course_code,
+    semester: r.semester, marks: r.marks, totalMarks: r.total_marks, percentage: round2((r.marks / r.total_marks) * 100),
+    grade: r.grade, gradePoints: r.grade_points, source: r.source })) });
+}));
+
+router.get('/results/stats', admin, ah(async (req, res) => {
+  const rows = await resultRows(resultFilter(req.query));
+  const pct = rows.map((r) => (r.marks / r.total_marks) * 100);
+  const marks = rows.map((r) => r.marks);
+  res.json({
+    count: rows.length,
+    averageMarks: rows.length ? round2(marks.reduce((a, b) => a + b, 0) / rows.length) : null,
+    highestMarks: rows.length ? Math.max(...marks) : null,
+    lowestMarks: rows.length ? Math.min(...marks) : null,
+    averagePercentage: rows.length ? round2(pct.reduce((a, b) => a + b, 0) / rows.length) : null,
+    highestPercentage: rows.length ? round2(Math.max(...pct)) : null,
+    lowestPercentage: rows.length ? round2(Math.min(...pct)) : null,
+  });
+}));
+
+router.get('/results/export.csv', admin, ah(async (req, res) => {
+  const f = resultFilter(req.query);
+  const rows = await resultRows(f);
+  sendCsv(res, `results_${f.courseCode || 'exam' + f.examId}.csv`, [
+    { label: 'Roll Number', key: 'roll_number' }, { label: 'Name', key: 'name' }, { label: 'Course', key: 'course_code' },
+    { label: 'Semester', key: 'semester' }, { label: 'Marks', key: 'marks' }, { label: 'Total', key: 'total_marks' },
+    { label: 'Percentage', get: (r) => round2((r.marks / r.total_marks) * 100) }, { label: 'Grade', key: 'grade' },
+    { label: 'Grade Points', key: 'grade_points' }, { label: 'Source', key: 'source' },
+  ], rows);
+}));
+
+router.patch('/results/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const marks = Number(req.body && req.body.marks);
+  const { rows: [r] } = await query('SELECT id, total_marks FROM results WHERE id = $1', [id]);
+  if (!r) throw new AppError(404, 'NOT_FOUND', 'Result not found.');
+  if (!(marks >= 0 && marks <= r.total_marks)) throw new AppError(400, 'BAD_INPUT', `Marks must be between 0 and ${r.total_marks}.`);
+  const g = gradeFor(marks, r.total_marks);
+  const { rows } = await query(
+    'UPDATE results SET marks = $2, grade = $3, grade_points = $4 WHERE id = $1 RETURNING id, marks, grade, grade_points',
+    [id, marks, g.grade, g.gradePoints]);
+  res.json({ result: { id: rows[0].id, marks: rows[0].marks, grade: rows[0].grade, gradePoints: rows[0].grade_points },
+    message: 'Mark corrected. GPA and CGPA update automatically.' });
+}));
+
+module.exports = router;
