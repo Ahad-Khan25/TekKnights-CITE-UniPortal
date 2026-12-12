@@ -1,5 +1,5 @@
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 const { Pool, types } = require('pg');
 
 // Return DATE columns as 'YYYY-MM-DD' strings (avoid timezone shifts) and NUMERIC as numbers

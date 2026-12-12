@@ -1,4 +1,4 @@
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 
 const handler = (message) => (req, res) =>
   res.status(429).json({ error: { code: 'RATE_LIMITED', message } });
