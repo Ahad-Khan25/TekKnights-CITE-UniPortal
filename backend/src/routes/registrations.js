@@ -5,6 +5,7 @@ const { requireRole } = require('../middleware/requireRole');
 const { registrationLimiter } = require('../middleware/rateLimit');
 const { AppError, ah } = require('../middleware/errorHandler');
 const { MAX_CREDITS, feeStatus, registeredCredits, getSetting } = require('../lib/eligibility');
+const { ensureTeacherTables } = require('../lib/teacherCourses');
 const courses = require('./courses');
 
 const fmtPk = (d) => new Date(d).toLocaleString('en-GB', { timeZone: 'Asia/Karachi', dateStyle: 'medium', timeStyle: 'short' });
@@ -144,18 +145,71 @@ router.delete('/:id', registrationLimiter, ah(async (req, res) => {
 }));
 
 router.get('/my', ah(async (req, res) => {
-  const { rows } = await query(
-    `SELECT r.id, r.status, r.created_at, c.id AS course_id, c.code, c.title, c.credit_hours,
-            c.department, c.total_seats, c.enrolled_count,
-            CASE WHEN r.status = 'waitlisted' THEN (
-              SELECT count(*) FROM registrations w WHERE w.course_id = r.course_id AND w.status = 'waitlisted'
-                 AND (w.created_at, w.id) <= (r.created_at, r.id)) END AS position
-       FROM registrations r JOIN courses c ON c.id = r.course_id
-      WHERE r.student_id = $1 AND r.status IN ('registered','waitlisted')
-      ORDER BY r.status, c.code`, [req.user.id]);
+  await ensureTeacherTables();
+  const [{ rows }, { rows: attRows }] = await Promise.all([
+    query(
+      `SELECT r.id, r.status, r.created_at, c.id AS course_id, c.code, c.title, c.credit_hours,
+              c.department, c.total_seats, c.enrolled_count,
+              (SELECT string_agg(u.name, ', ' ORDER BY u.name)
+                 FROM teacher_courses tc JOIN users u ON u.id = tc.teacher_id
+                WHERE tc.course_id = c.id) AS instructor_name,
+              CASE WHEN r.status = 'waitlisted' THEN (
+                SELECT count(*) FROM registrations w WHERE w.course_id = r.course_id AND w.status = 'waitlisted'
+                   AND (w.created_at, w.id) <= (r.created_at, r.id)) END AS position
+         FROM registrations r JOIN courses c ON c.id = r.course_id
+        WHERE r.student_id = $1 AND r.status IN ('registered','waitlisted')
+        ORDER BY r.status, c.code`, [req.user.id]),
+    query(
+      `SELECT course_id, session_date::text AS date, status, updated_at
+         FROM attendance
+        WHERE student_id = $1
+        ORDER BY session_date DESC`, [req.user.id]),
+  ]);
+
+  const attByCourse = {};
+  for (const a of attRows) {
+    if (!attByCourse[a.course_id]) {
+      attByCourse[a.course_id] = {
+        totalSessions: 0,
+        attendedSessions: 0,
+        presentCount: 0,
+        absentCount: 0,
+        lateCount: 0,
+        excusedCount: 0,
+        percentage: null,
+        sessions: [],
+      };
+    }
+    const bucket = attByCourse[a.course_id];
+    bucket.totalSessions += 1;
+    if (a.status === 'present') { bucket.presentCount += 1; bucket.attendedSessions += 1; }
+    else if (a.status === 'late') { bucket.lateCount += 1; bucket.attendedSessions += 1; }
+    else if (a.status === 'excused') { bucket.excusedCount += 1; bucket.attendedSessions += 1; }
+    else if (a.status === 'absent') { bucket.absentCount += 1; }
+    bucket.sessions.push({ date: a.date, status: a.status, markedAt: a.updated_at });
+  }
+  for (const bucket of Object.values(attByCourse)) {
+    bucket.percentage = bucket.totalSessions > 0
+      ? Math.round((bucket.attendedSessions / bucket.totalSessions) * 100)
+      : null;
+  }
+
+  const emptyAttendance = () => ({
+    totalSessions: 0,
+    attendedSessions: 0,
+    presentCount: 0,
+    absentCount: 0,
+    lateCount: 0,
+    excusedCount: 0,
+    percentage: null,
+    sessions: [],
+  });
+
   const items = rows.map((r) => ({
     id: r.id, status: r.status, createdAt: r.created_at, courseId: r.course_id, code: r.code, title: r.title,
     creditHours: r.credit_hours, department: r.department, totalSeats: r.total_seats, enrolledCount: r.enrolled_count,
+    instructorName: r.instructor_name || null,
+    attendance: attByCourse[r.course_id] || emptyAttendance(),
     waitlistPosition: r.position ? Number(r.position) : null,
   }));
   res.json({

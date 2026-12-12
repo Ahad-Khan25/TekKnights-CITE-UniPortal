@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Users,
@@ -11,6 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
+  BookOpen,
+  Check,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
@@ -36,6 +38,7 @@ const EMPTY_TEACHER = {
   email: '',
   password: '',
   department: 'Computer Science',
+  courseIds: [],
 };
 
 export default function ManageUsers() {
@@ -57,6 +60,9 @@ export default function ManageUsers() {
   const [teachersData, setTeachersData] = useState(null);
   const [loadingTeachers, setLoadingTeachers] = useState(true);
 
+  // All available courses for assigning to teachers
+  const [allCourses, setAllCourses] = useState([]);
+
   // Modals
   const [studentModal, setStudentModal] = useState(null); // 'add' | 'edit' | null
   const [studentForm, setStudentForm] = useState(EMPTY_STUDENT);
@@ -66,8 +72,22 @@ export default function ManageUsers() {
   const [teacherForm, setTeacherForm] = useState(EMPTY_TEACHER);
   const [savingTeacher, setSavingTeacher] = useState(false);
 
+  // Assign / Remove Courses Modal for a Teacher
+  const [assignTeacher, setAssignTeacher] = useState(null); // teacher object
+  const [courseFilter, setCourseFilter] = useState('');
+  const [busyCourseKey, setBusyCourseKey] = useState(null); // `${teacherId}:${courseId}`
+
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'student'|'teacher', id, name, rollNumber }
   const [deleting, setDeleting] = useState(false);
+
+  const loadAllCourses = useCallback(async () => {
+    try {
+      const res = await api.get('/api/admin/course-options');
+      setAllCourses(res.courses || []);
+    } catch {
+      // non-fatal
+    }
+  }, []);
 
   const loadStudents = useCallback(
     async (pageVal = stuPage, qVal = stuSearch) => {
@@ -106,6 +126,10 @@ export default function ManageUsers() {
     },
     [tchPage, tchSearch, toast]
   );
+
+  useEffect(() => {
+    loadAllCourses();
+  }, [loadAllCourses]);
 
   useEffect(() => {
     loadStudents(stuPage, stuSearch);
@@ -198,6 +222,7 @@ export default function ManageUsers() {
       email: t.email || '',
       password: '',
       department: t.department || 'Computer Science',
+      courseIds: (t.assignedCourses || []).map((c) => c.id),
     });
     setTeacherModal('edit');
   };
@@ -211,6 +236,7 @@ export default function ManageUsers() {
         toast.success(res.message || 'Teacher added');
       } else {
         const payload = { ...teacherForm };
+        delete payload.courseIds;
         if (!payload.password) delete payload.password;
         const res = await api.patch(`/api/admin/teachers/${teacherForm.id}`, payload);
         toast.success(res.message || 'Teacher updated');
@@ -221,6 +247,50 @@ export default function ManageUsers() {
       toast.error(err.message || 'Could not save teacher');
     } finally {
       setSavingTeacher(false);
+    }
+  };
+
+  /* ---------------- Assign / Unassign Course to Teacher ---------------- */
+  const updateTeacherAssignedCoursesInState = (teacherId, updatedAssigned) => {
+    setTeachersData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: (prev.items || []).map((t) =>
+          t.id === teacherId ? { ...t, assignedCourses: updatedAssigned } : t
+        ),
+      };
+    });
+    setAssignTeacher((prev) =>
+      prev && prev.id === teacherId ? { ...prev, assignedCourses: updatedAssigned } : prev
+    );
+  };
+
+  const handleAssignCourse = async (teacherId, courseId) => {
+    const key = `${teacherId}:${courseId}`;
+    setBusyCourseKey(key);
+    try {
+      const res = await api.post(`/api/admin/teachers/${teacherId}/courses`, { courseId });
+      updateTeacherAssignedCoursesInState(teacherId, res.assignedCourses || []);
+      toast.success(res.message || 'Course assigned');
+    } catch (err) {
+      toast.error(err.message || 'Failed to assign course');
+    } finally {
+      setBusyCourseKey(null);
+    }
+  };
+
+  const handleUnassignCourse = async (teacherId, courseId) => {
+    const key = `${teacherId}:${courseId}`;
+    setBusyCourseKey(key);
+    try {
+      const res = await api.delete(`/api/admin/teachers/${teacherId}/courses/${courseId}`);
+      updateTeacherAssignedCoursesInState(teacherId, res.assignedCourses || []);
+      toast.success(res.message || 'Course removed from teacher');
+    } catch (err) {
+      toast.error(err.message || 'Failed to remove course');
+    } finally {
+      setBusyCourseKey(null);
     }
   };
 
@@ -246,6 +316,17 @@ export default function ManageUsers() {
     }
   };
 
+  const filteredModalCourses = useMemo(() => {
+    const q = courseFilter.trim().toLowerCase();
+    if (!q) return allCourses;
+    return allCourses.filter(
+      (c) =>
+        c.code.toLowerCase().includes(q) ||
+        c.title.toLowerCase().includes(q) ||
+        `sem ${c.semester}`.includes(q)
+    );
+  }, [allCourses, courseFilter]);
+
   const stuRows = studentsData?.items || [];
   const stuTotalPages = Math.max(
     1,
@@ -268,7 +349,7 @@ export default function ManageUsers() {
             <span>Manage Students &amp; Teachers</span>
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            Add new students (auto-provisions Spring 2027 challan &amp; slot) and manage faculty teaching accounts.
+            Add or edit students, manage faculty accounts, and assign or remove courses taught by each teacher.
           </p>
         </div>
 
@@ -535,50 +616,110 @@ export default function ManageUsers() {
                 <thead>
                   <tr className="bg-[var(--bg-subtle)]/60 border-b border-[var(--border-subtle)] text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                     <th className="py-3 px-4">Staff ID</th>
-                    <th className="py-3 px-4">Faculty Name</th>
-                    <th className="py-3 px-4">Email</th>
+                    <th className="py-3 px-4">Faculty Member</th>
                     <th className="py-3 px-4">Department</th>
+                    <th className="py-3 px-4">Assigned Courses</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-                  {tchRows.map((t) => (
-                    <tr key={t.id} className="hover:bg-[var(--bg-subtle)]/30">
-                      <td className="py-3.5 px-4 font-mono-num font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                        {t.rollNumber}
-                      </td>
-                      <td className="py-3.5 px-4 font-bold text-[var(--text-primary)]">{t.name}</td>
-                      <td className="py-3.5 px-4 text-[var(--text-secondary)]">{t.email}</td>
-                      <td className="py-3.5 px-4">{t.department || 'Computer Science'}</td>
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditTeacher(t)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-indigo-400 text-[11px] font-bold cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteTarget({
-                                type: 'teacher',
-                                id: t.id,
-                                name: t.name,
-                                rollNumber: t.rollNumber,
+                  {tchRows.map((t) => {
+                    const assigned = t.assignedCourses || [];
+                    return (
+                      <tr key={t.id} className="hover:bg-[var(--bg-subtle)]/30 align-top">
+                        <td className="py-3.5 px-4 font-mono-num font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                          {t.rollNumber}
+                        </td>
+                        <td className="py-3.5 px-4 min-w-[160px]">
+                          <div className="font-bold text-[var(--text-primary)]">{t.name}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">{t.email}</div>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {t.department || 'Computer Science'}
+                        </td>
+                        <td className="py-3.5 px-4 min-w-[240px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {assigned.length === 0 ? (
+                              <span className="text-[11px] text-[var(--text-muted)] italic">
+                                No courses assigned
+                              </span>
+                            ) : (
+                              assigned.map((c) => {
+                                const busy = busyCourseKey === `${t.id}:${c.id}`;
+                                return (
+                                  <span
+                                    key={c.id}
+                                    title={`${c.code} — ${c.title} (Sem ${c.semester})`}
+                                    className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-indigo-500/12 border border-indigo-500/30 text-indigo-800 dark:text-indigo-200 text-[11px] font-bold"
+                                  >
+                                    <span className="font-mono">{c.code}</span>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleUnassignCourse(t.id, c.id)}
+                                      title={`Remove ${c.code} from ${t.name}`}
+                                      className="w-4 h-4 rounded-full hover:bg-red-500/20 hover:text-red-600 dark:hover:text-red-300 inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                );
                               })
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-300 text-[11px] font-bold cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Remove</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCourseFilter('');
+                                setAssignTeacher(t);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-dashed border-[#A5937B] hover:border-indigo-500 text-[11px] font-bold text-[var(--text-primary)] hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Assign / Manage</span>
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCourseFilter('');
+                                setAssignTeacher(t);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold cursor-pointer"
+                            >
+                              <BookOpen className="w-3 h-3" />
+                              <span>Courses ({assigned.length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditTeacher(t)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-indigo-400 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  type: 'teacher',
+                                  id: t.id,
+                                  name: t.name,
+                                  rollNumber: t.rollNumber,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-300 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Remove</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -606,6 +747,148 @@ export default function ManageUsers() {
                 aria-label="Next teachers page"
               >
                 <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ASSIGN / REMOVE COURSES MODAL FOR TEACHER */}
+      {assignTeacher && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col max-h-[86vh]">
+            <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold">
+                  Course Assignments — {assignTeacher.name}
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Staff ID: <span className="font-mono font-bold">{assignTeacher.rollNumber}</span> ·
+                  Assign courses to teach or remove active courses.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignTeacher(null)}
+                className="p-1.5 rounded-xl hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Currently Teaching Section */}
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
+                  Currently Teaching ({(assignTeacher.assignedCourses || []).length})
+                </div>
+                {(assignTeacher.assignedCourses || []).length === 0 ? (
+                  <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+                    No courses currently assigned. Click &ldquo;Assign&rdquo; on any course below.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(assignTeacher.assignedCourses || []).map((c) => {
+                      const busy = busyCourseKey === `${assignTeacher.id}:${c.id}`;
+                      return (
+                        <span
+                          key={c.id}
+                          className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl bg-indigo-500/12 border border-indigo-500/30 text-xs font-bold text-indigo-800 dark:text-indigo-200"
+                        >
+                          <span className="font-mono">{c.code}</span>
+                          <span className="font-normal text-[var(--text-secondary)] hidden sm:inline">
+                            · {c.title}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleUnassignCourse(assignTeacher.id, c.id)}
+                            className="ml-1 px-1.5 py-0.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-700 dark:text-red-300 text-[10px] font-bold cursor-pointer disabled:opacity-40"
+                          >
+                            {busy ? '...' : 'Remove'}
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Search All Courses */}
+              <div>
+                <div className="relative mb-2.5">
+                  <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={courseFilter}
+                    onChange={(e) => setCourseFilter(e.target.value)}
+                    placeholder="Filter courses by code, title, or semester (e.g. CSC361, Sem 6)..."
+                    className="w-full h-10 pl-10 pr-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs sm:text-sm focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] max-h-72 overflow-y-auto">
+                  {filteredModalCourses.map((c) => {
+                    const isAssigned = (assignTeacher.assignedCourses || []).some(
+                      (ac) => ac.id === c.id
+                    );
+                    const busy = busyCourseKey === `${assignTeacher.id}:${c.id}`;
+                    return (
+                      <div
+                        key={c.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-canvas)]/60"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                              {c.code}
+                            </span>
+                            <span className="text-xs font-semibold truncate">{c.title}</span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            Semester {c.semester}
+                            {c.creditHours != null ? ` · ${c.creditHours} Cr` : ''}
+                            {c.enrolledCount != null
+                              ? ` · ${c.enrolledCount}/${c.totalSeats} enrolled`
+                              : ''}
+                          </div>
+                        </div>
+
+                        {isAssigned ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleUnassignCourse(assignTeacher.id, c.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-red-500/12 hover:bg-red-500/22 border border-red-500/30 text-red-700 dark:text-red-300 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-40"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>{busy ? 'Removing...' : 'Remove'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleAssignCourse(assignTeacher.id, c.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-40"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{busy ? 'Assigning...' : 'Assign'}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAssignTeacher(null)}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Done
               </button>
             </div>
           </div>
@@ -827,7 +1110,7 @@ export default function ManageUsers() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveTeacher} className="p-5 space-y-3.5">
+            <form onSubmit={handleSaveTeacher} className="p-5 space-y-3.5 max-h-[82vh] overflow-y-auto">
               <div>
                 <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
                   Faculty Name *
@@ -901,6 +1184,44 @@ export default function ManageUsers() {
                   className="w-full h-10 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs sm:text-sm"
                 />
               </div>
+
+              {teacherModal === 'add' && allCourses.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                    Assign Initial Courses (optional)
+                  </label>
+                  <div className="max-h-36 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 space-y-1">
+                    {allCourses.map((c) => {
+                      const checked = teacherForm.courseIds.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() =>
+                            setTeacherForm((f) => ({
+                              ...f,
+                              courseIds: checked
+                                ? f.courseIds.filter((x) => x !== c.id)
+                                : [...f.courseIds, c.id],
+                            }))
+                          }
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                            checked
+                              ? 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 font-bold'
+                              : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span className="truncate">
+                            <span className="font-mono font-bold">{c.code}</span> — {c.title} (Sem{' '}
+                            {c.semester})
+                          </span>
+                          {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button

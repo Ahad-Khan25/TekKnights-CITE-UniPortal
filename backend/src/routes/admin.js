@@ -9,6 +9,7 @@ const { sendCsv } = require('../lib/csv');
 const { gradeFor, round2 } = require('../lib/grading');
 const clash = require('../lib/clash');
 const X = require('../lib/examLogic');
+const { ensureTeacherTables } = require('../lib/teacherCourses');
 const courses = require('./courses');
 
 const admin = requireRole('admin');
@@ -267,8 +268,38 @@ router.delete('/students/:id', admin, ah(async (req, res) => {
   res.json({ message: `Student ${deleted.name} (${deleted.roll_number}) removed.` });
 }));
 
-/* ---------------- Teachers (List + Add + Edit + Delete) ---------------- */
+/* ---------------- Teachers (List + Add + Edit + Delete + Course Assignments) ---------------- */
+async function loadAssignedCoursesMap(teacherIds) {
+  await ensureTeacherTables();
+  if (!teacherIds.length) return {};
+  const { rows } = await query(
+    `SELECT tc.teacher_id, tc.assigned_at,
+            c.id, c.code, c.title, c.semester, c.credit_hours, c.enrolled_count, c.total_seats
+       FROM teacher_courses tc
+       JOIN courses c ON c.id = tc.course_id
+      WHERE tc.teacher_id = ANY($1::int[])
+      ORDER BY c.semester, c.code`,
+    [teacherIds]
+  );
+  const map = {};
+  for (const r of rows) {
+    if (!map[r.teacher_id]) map[r.teacher_id] = [];
+    map[r.teacher_id].push({
+      id: r.id,
+      code: r.code,
+      title: r.title,
+      semester: r.semester,
+      creditHours: r.credit_hours,
+      enrolledCount: r.enrolled_count,
+      totalSeats: r.total_seats,
+      assignedAt: r.assigned_at,
+    });
+  }
+  return map;
+}
+
 router.get('/teachers', admin, ah(async (req, res) => {
+  await ensureTeacherTables();
   const { page, limit, offset } = parsePaging(req.query);
   const s = `%${String(req.query.search || '').trim()}%`;
   const { rows } = await query(
@@ -280,6 +311,7 @@ router.get('/teachers', admin, ah(async (req, res) => {
       ORDER BY u.roll_number LIMIT $2 OFFSET $3`,
     [s, limit, offset]
   );
+  const assignedMap = await loadAssignedCoursesMap(rows.map((r) => r.id));
   res.json({
     page,
     limit,
@@ -291,17 +323,22 @@ router.get('/teachers', admin, ah(async (req, res) => {
       email: t.email,
       department: t.department || 'Computer Science',
       createdAt: t.created_at,
+      assignedCourses: assignedMap[t.id] || [],
     })),
   });
 }));
 
 router.post('/teachers', admin, ah(async (req, res) => {
+  await ensureTeacherTables();
   const b = req.body || {};
   const name = String(b.name || '').trim();
   const rollNumber = String(b.rollNumber || '').trim().toUpperCase();
   const email = String(b.email || '').trim().toLowerCase();
   const password = String(b.password || '').trim();
   const department = String(b.department || 'Computer Science').trim() || 'Computer Science';
+  const courseIds = Array.isArray(b.courseIds)
+    ? [...new Set(b.courseIds.map((x) => parseInt(x, 10)).filter((x) => x > 0))]
+    : [];
 
   if (!name) throw new AppError(400, 'BAD_INPUT', 'Teacher name is required.');
   if (!rollNumber || rollNumber.length < 3) throw new AppError(400, 'BAD_INPUT', 'Faculty / Staff ID is required (e.g. TCH-002).');
@@ -310,12 +347,24 @@ router.post('/teachers', admin, ah(async (req, res) => {
 
   const passwordHash = await bcrypt.hash(password, 10);
   try {
-    const { rows: [t] } = await query(
-      `INSERT INTO users (name, roll_number, email, password_hash, role, department)
-       VALUES ($1,$2,$3,$4,'teacher',$5)
-       RETURNING id, name, roll_number, email, department, created_at`,
-      [name, rollNumber, email, passwordHash, department]
-    );
+    const t = await tx(async (db) => {
+      const { rows: [created] } = await db.query(
+        `INSERT INTO users (name, roll_number, email, password_hash, role, department)
+         VALUES ($1,$2,$3,$4,'teacher',$5)
+         RETURNING id, name, roll_number, email, department, created_at`,
+        [name, rollNumber, email, passwordHash, department]
+      );
+      if (courseIds.length) {
+        await db.query(
+          `INSERT INTO teacher_courses (teacher_id, course_id)
+           SELECT $1, c.id FROM courses c WHERE c.id = ANY($2::int[])
+           ON CONFLICT (teacher_id, course_id) DO NOTHING`,
+          [created.id, courseIds]
+        );
+      }
+      return created;
+    });
+    const assignedMap = await loadAssignedCoursesMap([t.id]);
     res.status(201).json({
       teacher: {
         id: t.id,
@@ -324,6 +373,7 @@ router.post('/teachers', admin, ah(async (req, res) => {
         email: t.email,
         department: t.department,
         createdAt: t.created_at,
+        assignedCourses: assignedMap[t.id] || [],
       },
       message: `Faculty member ${t.name} (${t.roll_number}) added.`,
     });
@@ -331,6 +381,65 @@ router.post('/teachers', admin, ah(async (req, res) => {
     if (e.code === '23505') throw new AppError(409, 'DUPLICATE', 'A user with that Staff ID or email already exists.');
     throw e;
   }
+}));
+
+router.post('/teachers/:id/courses', admin, ah(async (req, res) => {
+  await ensureTeacherTables();
+  const teacherId = parseInt(req.params.id, 10) || 0;
+  const courseId = parseInt(req.body && req.body.courseId, 10) || 0;
+  if (!courseId) throw new AppError(400, 'BAD_INPUT', 'courseId is required.');
+
+  const [{ rows: [teacher] }, { rows: [course] }] = await Promise.all([
+    query(`SELECT id, name, roll_number FROM users WHERE id = $1 AND role = 'teacher'`, [teacherId]),
+    query(`SELECT id, code, title FROM courses WHERE id = $1`, [courseId]),
+  ]);
+  if (!teacher) throw new AppError(404, 'NOT_FOUND', 'Teacher not found.');
+  if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+
+  try {
+    await query(
+      `INSERT INTO teacher_courses (teacher_id, course_id) VALUES ($1, $2)`,
+      [teacherId, courseId]
+    );
+  } catch (e) {
+    if (e.code === '23505') {
+      throw new AppError(409, 'ALREADY_ASSIGNED', `${teacher.name} is already assigned to teach ${course.code}.`);
+    }
+    throw e;
+  }
+
+  const assignedMap = await loadAssignedCoursesMap([teacherId]);
+  res.status(201).json({
+    assignedCourses: assignedMap[teacherId] || [],
+    message: `Assigned ${course.code} (${course.title}) to ${teacher.name}.`,
+  });
+}));
+
+router.delete('/teachers/:id/courses/:courseId', admin, ah(async (req, res) => {
+  await ensureTeacherTables();
+  const teacherId = parseInt(req.params.id, 10) || 0;
+  const courseId = parseInt(req.params.courseId, 10) || 0;
+
+  const [{ rows: [teacher] }, { rows: [course] }] = await Promise.all([
+    query(`SELECT id, name, roll_number FROM users WHERE id = $1 AND role = 'teacher'`, [teacherId]),
+    query(`SELECT id, code, title FROM courses WHERE id = $1`, [courseId]),
+  ]);
+  if (!teacher) throw new AppError(404, 'NOT_FOUND', 'Teacher not found.');
+  if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+
+  const { rows } = await query(
+    `DELETE FROM teacher_courses WHERE teacher_id = $1 AND course_id = $2 RETURNING id`,
+    [teacherId, courseId]
+  );
+  if (!rows.length) {
+    throw new AppError(404, 'NOT_ASSIGNED', `${teacher.name} is not currently assigned to ${course.code}.`);
+  }
+
+  const assignedMap = await loadAssignedCoursesMap([teacherId]);
+  res.json({
+    assignedCourses: assignedMap[teacherId] || [],
+    message: `Removed ${course.code} from ${teacher.name}'s teaching assignments.`,
+  });
 }));
 
 router.patch('/teachers/:id', admin, ah(async (req, res) => {
@@ -405,9 +514,24 @@ const courseShape = (c) => ({
   waitlisted: c.waitlisted != null ? Number(c.waitlisted) : undefined,
 });
 
-// lightweight list for dropdowns (admin + teacher)
+// lightweight list for dropdowns (admin sees all courses; teacher sees only assigned courses)
 router.get('/course-options', requireRole('admin', 'teacher'), ah(async (req, res) => {
-  const { rows } = await query('SELECT id, code, title, semester FROM courses ORDER BY semester, code');
+  await ensureTeacherTables();
+  const { rows } = req.user.role === 'teacher'
+    ? await query(
+        `SELECT c.id, c.code, c.title, c.semester, c.credit_hours AS "creditHours",
+                c.enrolled_count AS "enrolledCount", c.total_seats AS "totalSeats"
+           FROM teacher_courses tc
+           JOIN courses c ON c.id = tc.course_id
+          WHERE tc.teacher_id = $1
+          ORDER BY c.semester, c.code`,
+        [req.user.id]
+      )
+    : await query(
+        `SELECT id, code, title, semester, credit_hours AS "creditHours",
+                enrolled_count AS "enrolledCount", total_seats AS "totalSeats"
+           FROM courses ORDER BY semester, code`
+      );
   res.json({ courses: rows });
 }));
 
@@ -646,9 +770,19 @@ function quizInput(b) {
 router.post('/exams', requireRole('admin', 'teacher'), ah(async (req, res) => {
   const b = req.body || {};
   if (b.type === 'quiz') {
+    await ensureTeacherTables();
     const q = quizInput(b);
-    const { rows: [c] } = await query('SELECT id FROM courses WHERE id = $1', [q.courseId]);
+    const { rows: [c] } = await query('SELECT id, code FROM courses WHERE id = $1', [q.courseId]);
     if (!c) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+    if (req.user.role === 'teacher') {
+      const { rows: assigned } = await query(
+        'SELECT 1 FROM teacher_courses WHERE teacher_id = $1 AND course_id = $2',
+        [req.user.id, q.courseId]
+      );
+      if (!assigned.length) {
+        throw new AppError(403, 'NOT_ASSIGNED_COURSE', `You are not assigned to teach ${c.code}.`);
+      }
+    }
     const { rows } = await query(
       `INSERT INTO exams (course_id, title, type, duration_minutes, total_marks, questions, opens_at, closes_at)
        VALUES ($1,$2,'quiz',$3,$4,$5,$6,$7) RETURNING id`,

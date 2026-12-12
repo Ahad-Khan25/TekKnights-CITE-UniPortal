@@ -93,6 +93,10 @@ export default function TeacherAttendance() {
           const withStudents = list.find((c) => c.registeredCount > 0) || list[0];
           return String(withStudents.id);
         });
+      } else {
+        setSelectedCourseId('');
+        setRosterData(null);
+        setDraftStatuses({});
       }
     } catch (err) {
       toast.error(err.message || 'Could not load courses', { onRetry: loadCourses });
@@ -267,10 +271,14 @@ export default function TeacherAttendance() {
               className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#76599C]" />
-              <span>Select Course</span>
+              <span>Assigned Course</span>
             </label>
             {loadingCourses ? (
               <div className="h-11 rounded-xl bg-[var(--bg-subtle)] animate-pulse" />
+            ) : courses.length === 0 ? (
+              <div className="h-11 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center text-xs text-[var(--text-secondary)]">
+                No courses assigned yet — ask Admin to assign courses under Students &amp; Teachers.
+              </div>
             ) : (
               <select
                 id="teacher-course-select"

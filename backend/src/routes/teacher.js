@@ -4,36 +4,11 @@ const { auth } = require('../middleware/auth');
 const { requireRole } = require('../middleware/requireRole');
 const { AppError, ah } = require('../middleware/errorHandler');
 const { sendCsv } = require('../lib/csv');
+const { ensureTeacherTables } = require('../lib/teacherCourses');
 
 router.use(auth, requireRole('teacher', 'admin'));
 
 const VALID_STATUSES = new Set(['present', 'absent', 'late', 'excused']);
-
-let initPromise = null;
-function ensureAttendanceTable() {
-  if (!initPromise) {
-    initPromise = (async () => {
-      await query(`
-        CREATE TABLE IF NOT EXISTS attendance (
-          id SERIAL PRIMARY KEY,
-          course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-          student_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          session_date DATE NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('present','absent','late','excused')),
-          marked_by INT REFERENCES users(id) ON DELETE SET NULL,
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-          UNIQUE (course_id, student_id, session_date)
-        )
-      `);
-      await query(`CREATE INDEX IF NOT EXISTS idx_attendance_course_date ON attendance(course_id, session_date)`);
-      await query(`ALTER TABLE attendance ENABLE ROW LEVEL SECURITY`);
-    })().catch((err) => {
-      initPromise = null;
-      throw err;
-    });
-  }
-  return initPromise;
-}
 
 function todayKarachi() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -52,17 +27,43 @@ function parseSessionDate(raw) {
   return d;
 }
 
-/* GET /api/teacher/courses — all courses with registered count & sessions held */
+async function assertTeacherAssigned(dbOrQuery, user, courseId) {
+  if (user.role !== 'teacher') return;
+  const exec = typeof dbOrQuery === 'function' ? dbOrQuery : dbOrQuery.query.bind(dbOrQuery);
+  const { rows } = await exec(
+    'SELECT 1 FROM teacher_courses WHERE teacher_id = $1 AND course_id = $2',
+    [user.id, courseId]
+  );
+  if (!rows.length) {
+    throw new AppError(403, 'NOT_ASSIGNED_COURSE', 'You are not assigned to teach this course.');
+  }
+}
+
+/* GET /api/teacher/courses — courses assigned to this teacher (or all for admin) */
 router.get('/courses', ah(async (req, res) => {
-  await ensureAttendanceTable();
-  const { rows } = await query(`
-    SELECT c.id, c.code, c.title, c.credit_hours, c.semester, c.department,
-           c.total_seats, c.enrolled_count,
-           (SELECT count(*)::int FROM registrations r WHERE r.course_id = c.id AND r.status = 'registered') AS registered_count,
-           (SELECT count(DISTINCT a.session_date)::int FROM attendance a WHERE a.course_id = c.id) AS sessions_held
-      FROM courses c
-     ORDER BY (c.enrolled_count > 0) DESC, c.semester, c.code
-  `);
+  await ensureTeacherTables();
+  const isTeacher = req.user.role === 'teacher';
+  const { rows } = isTeacher
+    ? await query(
+        `SELECT c.id, c.code, c.title, c.credit_hours, c.semester, c.department,
+                c.total_seats, c.enrolled_count, tc.assigned_at,
+                (SELECT count(*)::int FROM registrations r WHERE r.course_id = c.id AND r.status = 'registered') AS registered_count,
+                (SELECT count(DISTINCT a.session_date)::int FROM attendance a WHERE a.course_id = c.id) AS sessions_held
+           FROM teacher_courses tc
+           JOIN courses c ON c.id = tc.course_id
+          WHERE tc.teacher_id = $1
+          ORDER BY (c.enrolled_count > 0) DESC, c.semester, c.code`,
+        [req.user.id]
+      )
+    : await query(
+        `SELECT c.id, c.code, c.title, c.credit_hours, c.semester, c.department,
+                c.total_seats, c.enrolled_count,
+                (SELECT count(*)::int FROM registrations r WHERE r.course_id = c.id AND r.status = 'registered') AS registered_count,
+                (SELECT count(DISTINCT a.session_date)::int FROM attendance a WHERE a.course_id = c.id) AS sessions_held
+           FROM courses c
+          ORDER BY (c.enrolled_count > 0) DESC, c.semester, c.code`
+      );
+
   res.json({
     today: todayKarachi(),
     courses: rows.map((c) => ({
@@ -76,18 +77,20 @@ router.get('/courses', ah(async (req, res) => {
       enrolledCount: c.enrolled_count,
       registeredCount: c.registered_count,
       sessionsHeld: c.sessions_held,
+      assignedAt: c.assigned_at || null,
     })),
   });
 }));
 
-async function loadCourseRosterAttendance(courseId, date) {
-  await ensureAttendanceTable();
+async function loadCourseRosterAttendance(courseId, date, user) {
+  await ensureTeacherTables();
   const { rows: [course] } = await query(
     `SELECT id, code, title, credit_hours, semester, department, total_seats, enrolled_count
        FROM courses WHERE id = $1`,
     [courseId]
   );
   if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+  await assertTeacherAssigned(query, user, courseId);
 
   const [{ rows: roster }, { rows: recent }] = await Promise.all([
     query(
@@ -175,7 +178,7 @@ async function loadCourseRosterAttendance(courseId, date) {
 router.get('/courses/:courseId/attendance', ah(async (req, res) => {
   const courseId = parseInt(req.params.courseId, 10) || 0;
   const date = parseSessionDate(req.query.date);
-  const payload = await loadCourseRosterAttendance(courseId, date);
+  const payload = await loadCourseRosterAttendance(courseId, date, req.user);
   res.json(payload);
 }));
 
@@ -183,7 +186,7 @@ router.get('/courses/:courseId/attendance', ah(async (req, res) => {
 router.get('/courses/:courseId/attendance.csv', ah(async (req, res) => {
   const courseId = parseInt(req.params.courseId, 10) || 0;
   const date = parseSessionDate(req.query.date);
-  const payload = await loadCourseRosterAttendance(courseId, date);
+  const payload = await loadCourseRosterAttendance(courseId, date, req.user);
   const rows = payload.students.map((s) => ({
     roll_number: s.rollNumber,
     name: s.name,
@@ -215,7 +218,7 @@ router.get('/courses/:courseId/attendance.csv', ah(async (req, res) => {
 
 /* POST /api/teacher/courses/:courseId/attendance { date, records: [{ studentId, status }] } */
 router.post('/courses/:courseId/attendance', ah(async (req, res) => {
-  await ensureAttendanceTable();
+  await ensureTeacherTables();
   const courseId = parseInt(req.params.courseId, 10) || 0;
   const body = req.body || {};
   const date = parseSessionDate(body.date);
@@ -224,7 +227,6 @@ router.post('/courses/:courseId/attendance', ah(async (req, res) => {
     throw new AppError(400, 'BAD_INPUT', 'Provide at least one student attendance record to save.');
   }
 
-  // Deduplicate by studentId & validate status
   const byStudent = new Map();
   for (const item of rawRecords) {
     const sid = parseInt(item && item.studentId, 10);
@@ -238,6 +240,7 @@ router.post('/courses/:courseId/attendance', ah(async (req, res) => {
   const out = await tx(async (db) => {
     const { rows: [course] } = await db.query('SELECT id, code, title FROM courses WHERE id = $1', [courseId]);
     if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
+    await assertTeacherAssigned(db, req.user, courseId);
 
     const { rows: regRows } = await db.query(
       `SELECT student_id FROM registrations WHERE course_id = $1 AND status = 'registered'`,
@@ -253,7 +256,6 @@ router.post('/courses/:courseId/attendance', ah(async (req, res) => {
       validEntries.push([courseId, sid, date, status, req.user.id]);
     }
 
-    // Batched multi-row UPSERT
     const params = [];
     const valuesSql = validEntries.map((row) => {
       const ph = row.map((v) => {
