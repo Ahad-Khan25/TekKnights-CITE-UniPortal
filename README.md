@@ -1,6 +1,6 @@
 # University Chaos — Smart Registration & Fee Portal (CITE 2026)
 
-**Live Deployment (Render):** _Pending Render URL (`https://university-chaos.onrender.com`)_  
+**Live Deployment (Render):** https://tekknights-cite-uniportal-2.onrender.com  
 **Repository:** https://github.com/Ahad-Khan25/TekKnights-CITE-UniPortal
 
 ## Architecture Overview
