@@ -13,11 +13,55 @@ import {
   GraduationCap,
   ArrowRight,
   MapPin,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import BrandLogo from '../components/BrandLogo';
+
+const DEMO_STUDENTS = [
+  {
+    id: 'FA24-BCS-001',
+    password: 'Student@123',
+    name: 'Ayesha Malik',
+    badge: 'PAID',
+    paid: true,
+    note: 'Sem 6 · Happy path & live quiz',
+  },
+  {
+    id: 'FA24-BCS-003',
+    password: 'Student@123',
+    name: 'Sana Iqbal',
+    badge: 'UNPAID',
+    paid: false,
+    note: 'Sem 6 · Reg & exam entry blocked',
+  },
+  {
+    id: 'FA24-BAI-002',
+    password: 'Student@123',
+    name: 'Bilal Ahmed',
+    badge: 'PAID · 17 CR',
+    paid: true,
+    note: 'Sem 6 · 18-credit limit test',
+  },
+  {
+    id: 'FA25-BCS-002',
+    password: 'Student@123',
+    name: 'Noor Fatima',
+    badge: 'UNPAID · DEFAULTER',
+    paid: false,
+    note: 'Sem 4 · Closed window & defaulter',
+  },
+];
+
+const DEMO_ADMIN = {
+  id: 'ADMIN-001',
+  password: 'Admin@123',
+  name: 'Portal Administrator',
+  badge: 'ADMIN',
+  note: 'Courses, challans, windows, clashes & results',
+};
 
 export default function Login({ defaultMode }) {
   const location = useLocation();
@@ -50,6 +94,13 @@ export default function Login({ defaultMode }) {
     setErrorMsg('');
     setIdentifier('');
     setPassword('');
+  };
+
+  const fillDemoAccount = (mode, demoId, demoPassword) => {
+    setPortalMode(mode);
+    setErrorMsg('');
+    setIdentifier(demoId);
+    setPassword(demoPassword);
   };
 
   const handleMouseMove = (e) => {
@@ -312,6 +363,84 @@ export default function Login({ defaultMode }) {
                 )}
               </button>
             </form>
+
+            {/* Quick-Fill Demo Credentials (4 Students: Paid & Unpaid + Admin) */}
+            <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] animate-fade-up-4">
+              <div className="flex flex-wrap items-center justify-between gap-1 mb-2.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#76599C] dark:text-[#E3C49B]" />
+                  <span>Demo Credentials (Click to Fill)</span>
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] font-mono">
+                  Students: Student@123
+                </span>
+              </div>
+
+              {/* 4 Student Demo Accounts (2 Paid + 2 Unpaid) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mb-2">
+                {DEMO_STUDENTS.map((acct) => {
+                  const selected = identifier === acct.id;
+                  return (
+                    <button
+                      key={acct.id}
+                      type="button"
+                      onClick={() => fillDemoAccount('student', acct.id, acct.password)}
+                      className={`text-left px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#AF9AC9]/22 dark:bg-[#AF9AC9]/18 border-[#76599C] dark:border-[#AF9AC9]'
+                          : 'bg-[#E9E3DE]/65 dark:bg-[#1A171F]/80 border-[#DAD0C6] dark:border-[#3A3342] hover:border-[#A5937B]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-bold font-mono text-[var(--text-primary)] truncate">
+                          {acct.id}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold tracking-wide shrink-0 ${
+                            acct.paid
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                              : 'bg-amber-500/18 text-amber-800 dark:text-amber-300 border border-amber-500/35'
+                          }`}
+                        >
+                          {acct.badge}
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                        {acct.name} · {acct.note}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Admin Demo Account */}
+              <button
+                type="button"
+                onClick={() => fillDemoAccount('staff', DEMO_ADMIN.id, DEMO_ADMIN.password)}
+                className={`w-full text-left px-3 py-2 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                  identifier === DEMO_ADMIN.id
+                    ? 'bg-[#AF9AC9]/22 dark:bg-[#AF9AC9]/18 border-[#76599C] dark:border-[#AF9AC9]'
+                    : 'bg-[#E3C49B]/32 dark:bg-[#2C2520]/75 border-[#A5937B]/55 hover:border-[#76599C]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold font-mono text-[var(--text-primary)]">
+                      {DEMO_ADMIN.id}
+                    </span>
+                    <span className="text-[10.5px] font-mono text-[var(--text-secondary)]">
+                      Pass: {DEMO_ADMIN.password}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
+                    {DEMO_ADMIN.name} · {DEMO_ADMIN.note}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-md bg-[#76599C] text-white text-[9.5px] font-extrabold tracking-wider shrink-0">
+                  {DEMO_ADMIN.badge}
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Footer Link */}
