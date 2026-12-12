@@ -2,48 +2,70 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Map Tailwind's primary indigo ramp to the UniAxis Lavender-Plum palette (#AF9AC9 anchor) */
+@theme {
+  --color-indigo-50: #f6f2fa;
+  --color-indigo-100: #ece4f5;
+  --color-indigo-200: #d9cceB;
+  --color-indigo-300: #af9ac9;
+  --color-indigo-400: #9d84bd;
+  --color-indigo-500: #896dad;
+  --color-indigo-600: #76599c;
+  --color-indigo-700: #624787;
+  --color-indigo-800: #4f396e;
+  --color-indigo-900: #3f2e58;
+  --color-indigo-950: #261b36;
+}
+
 :root {
-  --bg-canvas: #f6f7fb;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f1f3f9;
-  --bg-hero: #1e2235;
-  --text-primary: #1e2235;
-  --text-secondary: #5a657d;
-  --text-muted: #7c879e;
-  --border-subtle: #e4e7f0;
-  --border-strong: #cfd5e6;
-  --brand-primary: #4f46e5;
-  --brand-hover: #4338ca;
-  --brand-tint: rgba(79, 70, 229, 0.08);
-  --accent-amber: #d97706;
-  --accent-amber-bg: #fef3c7;
+  /* Teammate 5-Swatch Brand Palette: #E9E3DE · #A5937B · #E3C49B · #666161 · #AF9AC9 */
+  --palette-cream: #e9e3de;
+  --palette-taupe: #a5937b;
+  --palette-sand: #e3c49b;
+  --palette-charcoal: #666161;
+  --palette-lavender: #af9ac9;
+
+  --bg-canvas: #e9e3de;
+  --bg-surface: #fbf9f7;
+  --bg-subtle: #efeae4;
+  --bg-hero: #3d373c;
+  --text-primary: #2b2727;
+  --text-secondary: #666161;
+  --text-muted: #87796b;
+  --border-subtle: #dad0c6;
+  --border-strong: #a5937b;
+  --brand-primary: #76599c;
+  --brand-hover: #624787;
+  --brand-tint: rgba(175, 154, 201, 0.2);
+  --accent-amber: #b88444;
+  --accent-amber-bg: #f6ead9;
   --status-paid: #059669;
   --status-paid-bg: #ecfdf5;
   --status-error: #dc2626;
   --status-error-bg: #fef2f2;
-  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 14px -2px rgba(30, 34, 53, 0.03);
+  --card-shadow: 0 1px 3px rgba(60, 48, 38, 0.06), 0 6px 18px -4px rgba(60, 48, 38, 0.06);
 }
 
 html.dark {
-  --bg-canvas: #0d111d;
-  --bg-surface: #151b2b;
-  --bg-subtle: #1c2438;
-  --bg-hero: #182036;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --border-subtle: #242f48;
-  --border-strong: #33415f;
-  --brand-primary: #6366f1;
-  --brand-hover: #818cf8;
-  --brand-tint: rgba(99, 102, 241, 0.15);
-  --accent-amber: #fbbf24;
-  --accent-amber-bg: rgba(245, 158, 11, 0.14);
+  --bg-canvas: #17151a;
+  --bg-surface: #221f27;
+  --bg-subtle: #2c2833;
+  --bg-hero: #2a2431;
+  --text-primary: #f4f0ec;
+  --text-secondary: #c2bab3;
+  --text-muted: #a5937b;
+  --border-subtle: #383240;
+  --border-strong: #564c5e;
+  --brand-primary: #af9ac9;
+  --brand-hover: #c5b3dc;
+  --brand-tint: rgba(175, 154, 201, 0.18);
+  --accent-amber: #e3c49b;
+  --accent-amber-bg: rgba(227, 196, 155, 0.16);
   --status-paid: #34d399;
   --status-paid-bg: rgba(16, 185, 129, 0.14);
   --status-error: #f87171;
   --status-error-bg: rgba(239, 68, 68, 0.14);
-  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
 }
 
 @layer base {
@@ -66,7 +88,7 @@ html.dark {
 }
 
 .font-mono-num {
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "JetBrains Mono", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -84,37 +106,31 @@ html.dark {
 
 .portal-card-hover:hover {
   transform: translateY(-2px);
-  box-shadow: 0 10px 26px -4px rgba(79, 70, 229, 0.12), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
-  border-color: rgba(124, 115, 230, 0.45);
+  box-shadow: 0 12px 28px -6px rgba(118, 89, 156, 0.18), 0 4px 12px -2px rgba(102, 97, 97, 0.08);
+  border-color: #af9ac9;
 }
 
-/* Visible Smooth Campus Photo Motion + Shimmer */
+/* Smooth Full-Screen Campus Photo Motion */
 @keyframes campusKenBurns {
   0% {
-    transform: scale(1.04) translate3d(0%, 0%, 0);
-  }
-  25% {
-    transform: scale(1.11) translate3d(-2.2%, -1.2%, 0);
+    transform: scale(1.03) translate3d(0%, 0%, 0);
   }
   50% {
-    transform: scale(1.14) translate3d(-1.0%, 1.5%, 0);
-  }
-  75% {
-    transform: scale(1.09) translate3d(1.8%, -0.8%, 0);
+    transform: scale(1.09) translate3d(-1.2%, -0.8%, 0);
   }
   100% {
-    transform: scale(1.04) translate3d(0%, 0%, 0);
+    transform: scale(1.03) translate3d(0%, 0%, 0);
   }
 }
 
 @keyframes sunbeamDrift {
   0%, 100% {
-    opacity: 0.28;
-    transform: translate3d(-6%, -4%, 0) scale(1);
+    opacity: 0.26;
+    transform: translate3d(-4%, -3%, 0) scale(1);
   }
   50% {
-    opacity: 0.48;
-    transform: translate3d(6%, 4%, 0) scale(1.12);
+    opacity: 0.44;
+    transform: translate3d(4%, 3%, 0) scale(1.1);
   }
 }
 
@@ -126,24 +142,6 @@ html.dark {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes loginWaveFloat {
-  0%, 100% {
-    transform: translateX(0px);
-  }
-  50% {
-    transform: translateX(3px);
-  }
-}
-
-@keyframes loginWaveFloatSlow {
-  0%, 100% {
-    transform: translateX(0px);
-  }
-  50% {
-    transform: translateX(-4px);
   }
 }
 
@@ -166,34 +164,17 @@ html.dark {
   80% { transform: translateX(4px); }
 }
 
-@keyframes ambientDrift {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(16px, -14px) scale(1.06);
-  }
-}
-
 .animate-campus-pan {
-  animation: campusKenBurns 14s ease-in-out infinite;
+  animation: campusKenBurns 18s ease-in-out infinite;
   will-change: transform;
 }
 
 .animate-sunbeam {
-  animation: sunbeamDrift 8s ease-in-out infinite;
+  animation: sunbeamDrift 9s ease-in-out infinite;
 }
 
 .animate-card-reveal {
   animation: cardReveal 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-wave-primary {
-  animation: loginWaveFloat 6.5s ease-in-out infinite;
-}
-
-.animate-wave-secondary {
-  animation: loginWaveFloatSlow 9.5s ease-in-out infinite;
 }
 
 .animate-fade-up-1 {
@@ -214,10 +195,6 @@ html.dark {
 
 .animate-shake {
   animation: loginShake 0.38s ease-in-out;
-}
-
-.animate-ambient {
-  animation: ambientDrift 11s ease-in-out infinite;
 }
 
 /* Print Stylesheet for Personalized Date Sheet & Challan Receipt */

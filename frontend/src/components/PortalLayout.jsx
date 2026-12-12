@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../api/client';
+import BrandLogo from './BrandLogo';
 
 const NAV_BY_ROLE = {
   student: [
@@ -109,27 +110,23 @@ export default function PortalLayout() {
         />
       )}
 
-      {/* Periwinkle / Soft Indigo Sidebar */}
+      {/* UniAxis Lavender-Plum & Warm Sandstone Sidebar */}
       <aside
-        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 shrink-0 overflow-y-auto bg-gradient-to-b from-[#7E76D6] via-[#756CD0] to-[#685EC6] dark:from-[#1F1C47] dark:via-[#1B183E] dark:to-[#151332] text-white flex flex-col justify-between shadow-xl transition-transform duration-200 ${
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen w-64 shrink-0 overflow-y-auto bg-gradient-to-b from-[#7E64A6] via-[#6E5495] to-[#564079] dark:from-[#292235] dark:via-[#221C2D] dark:to-[#1A1523] text-white flex flex-col justify-between shadow-xl border-r border-[#A5937B]/30 transition-transform duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         <div className="p-4">
           {/* Brand Header */}
-          <div className="flex items-center justify-between px-2.5 py-2 mb-6">
-            <Link to="/" className="flex items-center gap-3 group">
-              <div className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow-sm shrink-0 group-hover:scale-105 transition-transform">
-                <GraduationCap className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[15px] font-bold leading-tight text-white tracking-tight">
-                  COMSATS Portal
-                </div>
-                <div className="text-[11px] text-white/80 font-medium">
-                  Abbottabad · {user?.role === 'admin' ? 'Admin' : user?.role === 'teacher' ? 'Faculty' : 'Student'}
-                </div>
-              </div>
+          <div className="flex items-center justify-between px-2 py-2 mb-6">
+            <Link to="/" className="group">
+              <BrandLogo
+                size="md"
+                variant="sidebar"
+                subtitle={`Abbottabad · ${
+                  user?.role === 'admin' ? 'Admin' : user?.role === 'teacher' ? 'Faculty' : 'Student'
+                }`}
+              />
             </Link>
             <button
               type="button"
@@ -153,7 +150,7 @@ export default function PortalLayout() {
                   className={({ isActive }) =>
                     `group flex items-center gap-3.5 px-4 py-3 rounded-2xl text-[13.5px] transition-all duration-200 ${
                       isActive
-                        ? 'bg-white text-[#5B50C6] dark:bg-white dark:text-[#2D2675] font-bold shadow-[0_8px_20px_rgba(25,18,80,0.18)] translate-x-0.5'
+                        ? 'bg-[#FBF9F7] text-[#5E4682] dark:bg-[#E9E3DE] dark:text-[#3A2B54] font-bold shadow-[0_8px_20px_rgba(25,18,48,0.22)] translate-x-0.5'
                         : 'text-white/90 font-medium hover:bg-white/14 hover:text-white hover:translate-x-1'
                     }`
                   }
@@ -162,7 +159,7 @@ export default function PortalLayout() {
                     <>
                       <Icon
                         className={`w-[18px] h-[18px] shrink-0 transition-transform duration-200 group-hover:scale-110 ${
-                          isActive ? 'text-[#685EC6] dark:text-[#4F46E5]' : 'text-white/85'
+                          isActive ? 'text-[#76599C]' : 'text-[#E3C49B]'
                         }`}
                       />
                       <span className="truncate">{item.label}</span>
@@ -177,18 +174,18 @@ export default function PortalLayout() {
           <div className="mt-6 pt-4 border-t border-white/15">
             <Link
               to="/verify-challan"
-              className="group flex items-center gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold text-white/85 hover:bg-white/14 hover:text-white hover:translate-x-1 transition-all duration-200"
+              className="group flex items-center gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold text-white/90 hover:bg-white/14 hover:text-white hover:translate-x-1 transition-all duration-200"
             >
-              <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0 group-hover:scale-110 transition-transform" />
+              <ShieldCheck className="w-4 h-4 text-[#E3C49B] shrink-0 group-hover:scale-110 transition-transform" />
               <span>Verify Challan</span>
             </Link>
           </div>
         </div>
 
         {/* Bottom User Profile & Logout */}
-        <div className="p-4 border-t border-white/15 space-y-2.5 bg-black/8">
+        <div className="p-4 border-t border-white/15 space-y-2.5 bg-black/12">
           <div className="flex items-center gap-3 px-2">
-            <div className="w-9 h-9 rounded-full bg-white text-[#5B50C6] text-xs font-bold flex items-center justify-center shrink-0 shadow-xs">
+            <div className="w-9 h-9 rounded-full bg-[#E3C49B] text-[#2B2727] text-xs font-extrabold flex items-center justify-center shrink-0 shadow-xs">
               {initials}
             </div>
             <div className="min-w-0 flex-1">
@@ -226,8 +223,8 @@ export default function PortalLayout() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-[#756CD0]/12 text-[#5B50C6] dark:text-indigo-300 text-xs font-semibold shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#685EC6]" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-[#E3C49B]/35 border border-[#A5937B]/40 text-[#4A3B28] dark:text-[#E3C49B] text-xs font-bold shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#76599C] dark:bg-[#AF9AC9]" />
               Spring 2027
             </span>
             {user?.semester && (
@@ -326,7 +323,7 @@ export default function PortalLayout() {
         </header>
 
         {/* Page Outlet */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-20 sm:pb-24 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>

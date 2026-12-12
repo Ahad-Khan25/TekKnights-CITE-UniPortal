@@ -27,8 +27,8 @@ export default function PortalChatWidget() {
   const [messages, setMessages] = useState([
     {
       sender: 'bot',
-      en: 'Hello! I am the CUI Abbottabad Portal Assistant. Switch between English and Roman Urdu anytime and ask about fee challans, course seats, waitlists, exams, or CGPA.',
-      ur: 'Assalam-o-Alaikum! Main CUI Abbottabad Portal Assistant hoon. Aap upar se Roman Urdu ya English select kar sakte hain aur fee challan, seats, waitlist, date sheet ya CGPA ke baray mein pooch sakte hain.',
+      en: 'Hello! I am the UniAxis COMSATS Portal Assistant. Switch between English and Roman Urdu anytime and ask about fee challans, course seats, waitlists, exams, or CGPA.',
+      ur: 'Assalam-o-Alaikum! Main UniAxis COMSATS Portal Assistant hoon. Aap upar se Roman Urdu ya English select kar sakte hain aur fee challan, seats, waitlist, date sheet ya CGPA ke baray mein pooch sakte hain.',
     },
   ]);
   const endRef = useRef(null);
@@ -152,11 +152,11 @@ export default function PortalChatWidget() {
       {open ? (
         <div className="w-[calc(100vw-2rem)] max-w-[380px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col">
           {/* Chat Header with Roman Urdu / English Switcher */}
-          <div className="bg-[#1E2235] text-white px-4 py-3 flex items-center justify-between gap-2">
+          <div className="bg-gradient-to-r from-[#3D363F] to-[#5E4A78] text-white px-4 py-3 flex items-center justify-between gap-2">
             <div>
               <div className="text-xs font-bold flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span>CUI Portal Helpdesk</span>
+                <span className="w-2 h-2 rounded-full bg-[#E3C49B]" />
+                <span>UniAxis Portal Helpdesk</span>
               </div>
               <span className="text-[11px] text-slate-300">
                 {lang === 'ur' ? 'Roman Urdu Mode Active' : 'English Mode Active'}

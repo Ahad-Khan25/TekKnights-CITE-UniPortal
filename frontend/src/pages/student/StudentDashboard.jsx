@@ -86,14 +86,14 @@ export default function StudentDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Midnight Navy Student Summary Hero Banner */}
-      <section className="rounded-2xl bg-[#1E2235] text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-md">
+      {/* UniAxis Warm Charcoal-Plum Student Summary Hero Banner */}
+      <section className="rounded-2xl bg-gradient-to-r from-[#3D363F] via-[#4E425A] to-[#63507A] border border-[#A5937B]/40 text-white p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-md">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 mb-2">
-            <span className="font-mono-num text-xs font-bold px-2.5 py-1 rounded-md bg-indigo-500/25 text-indigo-200 border border-indigo-400/25">
+            <span className="font-mono-num text-xs font-bold px-2.5 py-1 rounded-md bg-[#E3C49B]/20 text-[#E3C49B] border border-[#E3C49B]/35">
               {user.rollNumber}
             </span>
-            <span className="text-xs text-slate-300">
+            <span className="text-xs text-[#E9E3DE]/90">
               {user.program || user.department} · Semester {user.semester}
             </span>
             {user.feeDefaulter && (

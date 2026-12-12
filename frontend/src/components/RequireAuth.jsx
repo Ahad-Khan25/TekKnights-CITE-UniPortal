@@ -1,6 +1,7 @@
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import BrandLogo from './BrandLogo';
 
 export default function RequireAuth({ roles, children }) {
   const { user, loading } = useAuth();
@@ -32,6 +33,9 @@ export default function RequireAuth({ roles, children }) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
         <div className="portal-card max-w-md w-full p-8 text-center">
+          <div className="mb-4 flex justify-center">
+            <BrandLogo size="sm" />
+          </div>
           <div className="w-12 h-12 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/60 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-4">
             <ShieldAlert className="w-6 h-6" />
           </div>

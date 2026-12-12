@@ -15,6 +15,7 @@ import {
 import { api } from '../api/client';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import BrandLogo from '../components/BrandLogo';
 
 const RESULT_META = {
   GENUINE_PAID: {
@@ -119,16 +120,11 @@ export default function VerifyChallan() {
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
       {/* Institutional Header */}
       <header className="min-h-16 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-8 flex flex-wrap items-center justify-between gap-2">
-        <Link to="/" className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
-            <GraduationCap className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="text-sm font-bold leading-tight">COMSATS Portal</div>
-            <div className="text-xs text-[var(--text-secondary)]">
-              Abbottabad Campus · Public Fee Verification
-            </div>
-          </div>
+        <Link to="/" className="group">
+          <BrandLogo
+            size="sm"
+            subtitle="Abbottabad Campus · Public Fee Verification"
+          />
         </Link>
 
         <div className="flex items-center gap-2">

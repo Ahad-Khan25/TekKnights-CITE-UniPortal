@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Moon, Sun } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import BrandLogo from '../components/BrandLogo';
 import './AnimatedIntro.css';
 
 export default function AnimatedIntro({
@@ -176,24 +177,8 @@ export default function AnimatedIntro({
           <div className="uc-grid-lines" aria-hidden="true" />
 
           <header className="uc-navbar uc-intro-step" data-step="1">
-            <a href="#uc-hero" className="uc-brand">
-              <span className="uc-brand-tile">
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M12 3L3.5 7.5L12 12L20.5 7.5L12 3Z"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M6.5 9.5V15.2C6.5 17.1 8.9 18.8 12 18.8C15.1 18.8 17.5 17.1 17.5 15.2V9.5"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </span>
-              <span>CUI Smart Portal</span>
+            <a href="#uc-hero" className="uc-brand group">
+              <BrandLogo size="sm" subtitle="COMSATS Smart Portal" />
               <span className="uc-brand-tag">CITE 2026 · Spring 2027</span>
             </a>
 
@@ -241,21 +226,7 @@ export default function AnimatedIntro({
                 <span className="uc-title-line uc-title-line--badge">
                   <span>Into</span>
                   <span className="uc-hero-badge" aria-hidden="true">
-                    <svg viewBox="0 0 28 28" fill="none">
-                      <path
-                        d="M14 3.5L5.5 7.5V13.8C5.5 19.1 9.1 23.8 14 25C18.9 23.8 22.5 19.1 22.5 13.8V7.5L14 3.5Z"
-                        stroke="white"
-                        strokeWidth="2.2"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M10.5 14.2L12.9 16.6L17.8 11.5"
-                        stroke="white"
-                        strokeWidth="2.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
+                    <img src="/uniaxis-logo.svg" alt="" />
                   </span>
                   <span>Atomic Fairness</span>
                 </span>
@@ -283,7 +254,9 @@ export default function AnimatedIntro({
                 <div className="uc-core-halo" />
                 <div className="uc-core-ring outer" />
                 <div className="uc-core-ring inner" />
-                <div className="uc-core-chip">CUI</div>
+                <div className="uc-core-chip">
+                  <img src="/uniaxis-logo.svg" alt="UniAxis" />
+                </div>
               </div>
 
               <div className="uc-modules">
