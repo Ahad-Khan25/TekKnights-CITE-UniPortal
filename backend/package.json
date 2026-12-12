@@ -11,6 +11,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "seed": "node scripts/seed.js",
+    "seed:sql": "node scripts/generate-seed-sql.js",
     "loadtest": "node scripts/loadtest.js",
     "verify:challans": "node scripts/verify-challans.js",
     "verify:cgpa": "node scripts/verify-cgpa.js",

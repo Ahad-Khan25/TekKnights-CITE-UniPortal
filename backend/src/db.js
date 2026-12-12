@@ -11,9 +11,11 @@ if (!process.env.DATABASE_URL) {
   console.error('DATABASE_URL is not set (see .env.example)');
 }
 
+const isLocal = /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL || '');
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false },
+  ssl: isLocal ? false : { rejectUnauthorized: false },
   max: Number(process.env.PG_POOL_MAX || 10),
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 15000,
