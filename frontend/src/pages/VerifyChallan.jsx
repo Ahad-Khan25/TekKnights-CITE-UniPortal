@@ -11,11 +11,13 @@ import {
   ArrowLeft,
   Sun,
   Moon,
+  QrCode,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import BrandLogo from '../components/BrandLogo';
+import QrScannerModal from '../components/QrScannerModal';
 
 const RESULT_META = {
   GENUINE_PAID: {
@@ -67,13 +69,14 @@ const RESULT_META = {
 };
 
 export default function VerifyChallan() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const [challanNumber, setChallanNumber] = useState(searchParams.get('challan') || '');
   const [code, setCode] = useState(searchParams.get('code') || '');
   const [loading, setLoading] = useState(false);
   const [verification, setVerification] = useState(null);
   const [error, setError] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
 
   const backDest = user
@@ -160,6 +163,20 @@ export default function VerifyChallan() {
 
         {/* Verification Input Card */}
         <div className="portal-card p-5 sm:p-7 mb-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-[var(--border-subtle)]">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              Enter challan details manually or scan the QR code printed on a paid challan receipt.
+            </span>
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E3C49B] hover:bg-[#d8b78c] text-[#2B2727] text-xs font-bold shadow-xs cursor-pointer transition-all"
+            >
+              <QrCode className="w-4 h-4 text-[#5E4883]" />
+              <span>Scan QR Code</span>
+            </button>
+          </div>
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -277,6 +294,24 @@ export default function VerifyChallan() {
           </div>
         )}
       </main>
+
+      {scannerOpen && (
+        <QrScannerModal
+          onClose={() => setScannerOpen(false)}
+          onDetected={({ challanNumber: scannedCh, code: scannedCode }) => {
+            setScannerOpen(false);
+            setChallanNumber(scannedCh);
+            setCode(scannedCode);
+            setSearchParams(
+              scannedCode
+                ? { challan: scannedCh, code: scannedCode }
+                : { challan: scannedCh },
+              { replace: true }
+            );
+            runVerify(scannedCh, scannedCode);
+          }}
+        />
+      )}
     </div>
   );
 }

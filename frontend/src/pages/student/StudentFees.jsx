@@ -13,6 +13,7 @@ import {
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import ChallanQrBadge from '../../components/ChallanQrBadge';
 
 export default function StudentFees() {
   const { user } = useAuth();
@@ -184,6 +185,14 @@ export default function StudentFees() {
             )}
           </div>
         </div>
+
+        {/* Scannable Verification QR Code (Paid Challans) */}
+        {isPaid && challan.verificationCode && (
+          <ChallanQrBadge
+            challanNumber={challan.challanNumber}
+            verificationCode={challan.verificationCode}
+          />
+        )}
 
         {/* Actions Footer */}
         <div className="no-print pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

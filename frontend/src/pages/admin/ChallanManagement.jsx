@@ -7,9 +7,11 @@ import {
   ChevronRight,
   X,
   AlertTriangle,
+  QrCode,
 } from 'lucide-react';
 import { api, downloadBackendCsv } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
+import ChallanQrBadge from '../../components/ChallanQrBadge';
 
 export default function ChallanManagement() {
   const { toast } = useToast();
@@ -21,6 +23,7 @@ export default function ChallanManagement() {
   const [loading, setLoading] = useState(true);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejecting, setRejecting] = useState(false);
+  const [qrTarget, setQrTarget] = useState(null);
   const [exporting, setExporting] = useState(false);
 
   const statusParam = status === 'all' ? '' : status;
@@ -261,14 +264,27 @@ export default function ChallanManagement() {
                           {ch.status === 'rejected' ? (
                             <span className="text-xs text-[var(--text-muted)]">Rejected</span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setRejectTarget(ch)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 text-xs font-semibold cursor-pointer"
-                            >
-                              <Ban className="w-3 h-3" />
-                              <span>Reject</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              {ch.status === 'paid' && ch.verificationCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => setQrTarget(ch)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold cursor-pointer"
+                                  title="View verification QR code"
+                                >
+                                  <QrCode className="w-3.5 h-3.5" />
+                                  <span>QR</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setRejectTarget(ch)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 text-xs font-semibold cursor-pointer"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Reject</span>
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -306,6 +322,33 @@ export default function ChallanManagement() {
           </>
         )}
       </div>
+
+      {/* Paid Challan QR Preview Modal */}
+      {qrTarget && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="portal-card max-w-lg w-full p-5 sm:p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold font-mono-num">{qrTarget.challanNumber}</h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {qrTarget.name || qrTarget.studentName} · {qrTarget.rollNumber}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrTarget(null)}
+                className="p-1.5 rounded-xl hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ChallanQrBadge
+              challanNumber={qrTarget.challanNumber}
+              verificationCode={qrTarget.verificationCode}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Reject Confirm Modal */}
       {rejectTarget && (
