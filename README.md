@@ -32,6 +32,7 @@ A single-service full-stack web portal designed for registration-day concurrency
    ```bash
    npm run seed
    ```
+   *(Alternative without local CLI access: paste [`backend/supabase_seed.sql`](backend/supabase_seed.sql) — or the 3 split files in [`backend/sql/`](backend/sql/) — directly into the Supabase SQL Editor and click **Run**.)*
 
 4. **Start development servers (Backend `:5000` + Vite Frontend `:5173`):**
    ```bash
@@ -162,4 +163,16 @@ GPA and CGPA are computed dynamically on read over all published results (`histo
 
 ## Screenshots
 
-Application screenshots covering public, student, and admin flows are stored in [`screenshots/`](screenshots/).
+Application screenshots covering public, student, and admin flows are stored in [`screenshots/`](screenshots/):
+
+1. [`01-login.png`](screenshots/01-login.png) — Login portal with roll number / email sign-in and demo accounts
+2. [`02-verify-challan-genuine.png`](screenshots/02-verify-challan-genuine.png) — Public challan verifier (`GENUINE_PAID`)
+3. [`03-verify-challan-invalid.png`](screenshots/03-verify-challan-invalid.png) — Public challan verifier (`INVALID_CODE` fraud detection)
+4. [`04-student-dashboard.png`](screenshots/04-student-dashboard.png) — Student dashboard (fee status, registration window, staggered slot, credit load)
+5. [`05-student-fee-challan.png`](screenshots/05-student-fee-challan.png) — Student fee challan & 8-character verification code
+6. [`06-student-course-registration.png`](screenshots/06-student-course-registration.png) — Course registration with live seat progress bars (`CSC363` filled to `3/3`)
+7. [`07-student-online-exam-timer.png`](screenshots/07-student-online-exam-timer.png) — Online MCQ exam with server-backed countdown timer and live autosave
+8. [`08-student-results-cgpa.png`](screenshots/08-student-results-cgpa.png) — Semester GPA, running CGPA, total CGPA, and grading scale
+9. [`09-admin-dashboard.png`](screenshots/09-admin-dashboard.png) — Admin overview telemetry, nearly-full courses, and paginated student search
+10. [`10-admin-datesheet-clashes.png`](screenshots/10-admin-datesheet-clashes.png) — Admin date sheet highlighting deliberate room & student clashes blocking publication
+11. [`11-admin-challan-management.png`](screenshots/11-admin-challan-management.png) — Admin challan management with status filtering, search, pagination, and rejection
