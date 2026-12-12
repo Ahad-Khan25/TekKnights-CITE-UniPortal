@@ -1,100 +1,103 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth, homeForRole } from './context/AuthContext';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import ErrorBoundary from './components/ErrorBoundary';
+import RequireAuth from './components/RequireAuth';
+import PortalLayout from './components/PortalLayout';
+import PortalChatWidget from './components/PortalChatWidget';
+import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { RequireAuth } from './components/RequireAuth';
-import { StudentLayout, AdminLayout, TeacherLayout } from './components/Layouts';
+import { AuthProvider } from './context/AuthContext';
 
-import LoginPage from './pages/LoginPage';
-import VerifyChallanPage from './pages/VerifyChallanPage';
-import NotFoundPage from './pages/NotFoundPage';
+import AnimatedIntro from './pages/AnimatedIntro';
+import Login from './pages/Login';
+import VerifyChallan from './pages/VerifyChallan';
 
 import StudentDashboard from './pages/student/StudentDashboard';
 import StudentFees from './pages/student/StudentFees';
-import StudentRegister from './pages/student/StudentRegister';
-import StudentCourses from './pages/student/StudentCourses';
-import StudentDateSheet from './pages/student/StudentDateSheet';
+import CourseRegistration from './pages/student/CourseRegistration';
+import MyCourses from './pages/student/MyCourses';
+import MyDateSheet from './pages/student/MyDateSheet';
 import StudentExams from './pages/student/StudentExams';
-import StudentTakeExam from './pages/student/StudentTakeExam';
-import StudentResults from './pages/student/StudentResults';
+import TakeExam from './pages/student/TakeExam';
+import MyResults from './pages/student/MyResults';
 
 import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminCourses from './pages/admin/AdminCourses';
-import AdminChallans from './pages/admin/AdminChallans';
-import AdminRegistration from './pages/admin/AdminRegistration';
-import AdminExams from './pages/admin/AdminExams';
-import AdminResults from './pages/admin/AdminResults';
-
-import TeacherPage from './pages/TeacherPage';
-
-function RootRedirect() {
-  const { user } = useAuth();
-  if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={homeForRole(user.role)} replace />;
-}
+import ManageCourses from './pages/admin/ManageCourses';
+import ChallanManagement from './pages/admin/ChallanManagement';
+import RegistrationControl from './pages/admin/RegistrationControl';
+import ManageExams from './pages/admin/ManageExams';
+import PublishResults from './pages/admin/PublishResults';
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="/" element={<RootRedirect />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/verify-challan" element={<VerifyChallanPage />} />
+      <ThemeProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <Routes>
+                {/* Public Routes */}
+                <Route path="/" element={<AnimatedIntro />} />
+                <Route path="/login" element={<Login defaultMode="student" />} />
+                <Route path="/admin-login" element={<Login defaultMode="staff" />} />
+                <Route path="/verify-challan" element={<VerifyChallan />} />
 
-              <Route
-                path="/student"
-                element={
-                  <RequireAuth role="student">
-                    <StudentLayout />
-                  </RequireAuth>
-                }
-              >
-                <Route index element={<StudentDashboard />} />
-                <Route path="fees" element={<StudentFees />} />
-                <Route path="register" element={<StudentRegister />} />
-                <Route path="courses" element={<StudentCourses />} />
-                <Route path="datesheet" element={<StudentDateSheet />} />
-                <Route path="exams" element={<StudentExams />} />
-                <Route path="exams/:id" element={<StudentTakeExam />} />
-                <Route path="results" element={<StudentResults />} />
-              </Route>
+                {/* Student Protected Routes */}
+                <Route
+                  path="/student"
+                  element={
+                    <RequireAuth roles={['student']}>
+                      <PortalLayout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route index element={<StudentDashboard />} />
+                  <Route path="fees" element={<StudentFees />} />
+                  <Route path="register" element={<CourseRegistration />} />
+                  <Route path="courses" element={<MyCourses />} />
+                  <Route path="datesheet" element={<MyDateSheet />} />
+                  <Route path="exams" element={<StudentExams />} />
+                  <Route path="exams/:id" element={<TakeExam />} />
+                  <Route path="results" element={<MyResults />} />
+                </Route>
 
-              <Route
-                path="/admin"
-                element={
-                  <RequireAuth role="admin">
-                    <AdminLayout />
-                  </RequireAuth>
-                }
-              >
-                <Route index element={<AdminDashboard />} />
-                <Route path="courses" element={<AdminCourses />} />
-                <Route path="challans" element={<AdminChallans />} />
-                <Route path="registration" element={<AdminRegistration />} />
-                <Route path="exams" element={<AdminExams />} />
-                <Route path="results" element={<AdminResults />} />
-              </Route>
+                {/* Admin Protected Routes */}
+                <Route
+                  path="/admin"
+                  element={
+                    <RequireAuth roles={['admin']}>
+                      <PortalLayout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route index element={<AdminDashboard />} />
+                  <Route path="courses" element={<ManageCourses />} />
+                  <Route path="challans" element={<ChallanManagement />} />
+                  <Route path="registration" element={<RegistrationControl />} />
+                  <Route path="exams" element={<ManageExams />} />
+                  <Route path="results" element={<PublishResults />} />
+                </Route>
 
-              <Route
-                path="/teacher"
-                element={
-                  <RequireAuth role="teacher">
-                    <TeacherLayout />
-                  </RequireAuth>
-                }
-              >
-                <Route index element={<TeacherPage />} />
-              </Route>
+                {/* Teacher Route */}
+                <Route
+                  path="/teacher"
+                  element={
+                    <RequireAuth roles={['teacher', 'admin']}>
+                      <PortalLayout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route index element={<ManageExams />} />
+                </Route>
 
-              <Route path="*" element={<NotFoundPage />} />
-            </Routes>
-          </BrowserRouter>
-        </AuthProvider>
-      </ToastProvider>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+
+              {/* Floating Bilingual Helpdesk Assistant (English + Roman Urdu) */}
+              <PortalChatWidget />
+            </BrowserRouter>
+          </AuthProvider>
+        </ToastProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   );
 }

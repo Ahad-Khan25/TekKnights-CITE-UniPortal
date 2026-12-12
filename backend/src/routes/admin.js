@@ -15,24 +15,29 @@ router.use(auth);
 
 /* ---------------- Dashboard ---------------- */
 router.get('/stats', admin, ah(async (req, res) => {
-  const [students, ch, today, full] = await Promise.all([
+  const [students, ch, today, activeRegs, full] = await Promise.all([
     query(`SELECT count(*)::int AS n FROM users WHERE role = 'student'`),
     query(`SELECT status, count(*)::int AS n FROM challans GROUP BY status`),
     query(`SELECT count(*)::int AS n FROM registrations
             WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date = (now() AT TIME ZONE 'Asia/Karachi')::date
               AND status IN ('registered','waitlisted')`),
-    query(`SELECT id, code, title, semester, total_seats, enrolled_count, total_seats - enrolled_count AS remaining
-             FROM courses WHERE total_seats - enrolled_count <= 2 OR enrolled_count >= 0.8 * total_seats
-            ORDER BY remaining, code`),
+    query(`SELECT count(*)::int AS n FROM registrations WHERE status = 'registered'`),
+    query(`SELECT c.id, c.code, c.title, c.semester, c.total_seats, c.enrolled_count,
+                  c.total_seats - c.enrolled_count AS remaining,
+                  (SELECT count(*)::int FROM registrations r WHERE r.course_id = c.id AND r.status = 'waitlisted') AS waitlist_count
+             FROM courses c WHERE c.total_seats - c.enrolled_count <= 2 OR c.enrolled_count >= 0.8 * c.total_seats
+            ORDER BY remaining, c.code`),
   ]);
   const c = Object.fromEntries(ch.rows.map((r) => [r.status, r.n]));
+  const paid = c.paid || 0, unpaid = c.generated || 0, rejected = c.rejected || 0;
   res.json({
     totalStudents: students.rows[0].n,
-    challans: { paid: c.paid || 0, unpaid: c.generated || 0, rejected: c.rejected || 0 },
+    challans: { paid, unpaid, generated: unpaid, rejected, total: paid + unpaid + rejected },
     registrationsToday: today.rows[0].n,
+    totalRegistrations: activeRegs.rows[0].n,
     nearlyFullCourses: full.rows.map((r) => ({
       id: r.id, code: r.code, title: r.title, semester: r.semester, totalSeats: r.total_seats,
-      enrolledCount: r.enrolled_count, remainingSeats: r.remaining,
+      enrolledCount: r.enrolled_count, remainingSeats: r.remaining, waitlistCount: r.waitlist_count,
     })),
   });
 }));
@@ -43,14 +48,20 @@ router.get('/students', admin, ah(async (req, res) => {
   const s = `%${String(req.query.search || '').trim()}%`;
   const { rows } = await query(
     `SELECT u.id, u.name, u.roll_number, u.email, u.semester, u.program, u.fee_defaulter,
-            ch.status AS fee_status, count(*) OVER()::int AS total
+            ch.status AS fee_status,
+            COALESCE((SELECT SUM(c.credit_hours)::int FROM registrations r JOIN courses c ON c.id = r.course_id
+                       WHERE r.student_id = u.id AND r.status = 'registered'), 0) AS registered_credits,
+            COALESCE((SELECT ROUND(SUM(res.grade_points * res.credit_hours) / NULLIF(SUM(res.credit_hours), 0), 2)
+                       FROM results res WHERE res.student_id = u.id AND res.published_at IS NOT NULL), 0) AS cgpa,
+            count(*) OVER()::int AS total
        FROM users u LEFT JOIN challans ch ON ch.student_id = u.id
       WHERE u.role = 'student' AND (u.name ILIKE $1 OR u.roll_number ILIKE $1)
       ORDER BY u.roll_number LIMIT $2 OFFSET $3`, [s, limit, offset]);
   res.json({
     page, limit, total: rows[0] ? rows[0].total : 0,
     items: rows.map((u) => ({ id: u.id, name: u.name, rollNumber: u.roll_number, email: u.email, semester: u.semester,
-      program: u.program, feeDefaulter: u.fee_defaulter, feeStatus: u.fee_status })),
+      program: u.program, feeDefaulter: u.fee_defaulter, feeStatus: u.fee_status,
+      registeredCredits: u.registered_credits, cgpa: Number(u.cgpa || 0) })),
   });
 }));
 
@@ -139,9 +150,10 @@ async function courseRegs(id) {
   const { rows: [course] } = await query('SELECT id, code, title, total_seats, enrolled_count FROM courses WHERE id = $1', [id]);
   if (!course) throw new AppError(404, 'NOT_FOUND', 'Course not found.');
   const { rows } = await query(
-    `SELECT r.id, r.status, r.created_at, u.roll_number, u.name, u.program, u.semester
+    `SELECT r.id, r.status, r.created_at, u.roll_number, u.name, u.email, u.program, u.semester
        FROM registrations r JOIN users u ON u.id = r.student_id
-      WHERE r.course_id = $1 ORDER BY r.status, r.created_at`, [id]);
+      WHERE r.course_id = $1 AND r.status IN ('registered','waitlisted')
+      ORDER BY r.status, r.created_at`, [id]);
   return { course, rows };
 }
 
@@ -149,15 +161,16 @@ router.get('/courses/:id/registrations', admin, ah(async (req, res) => {
   const { course, rows } = await courseRegs(parseInt(req.params.id, 10) || 0);
   res.json({
     course: { id: course.id, code: course.code, title: course.title, totalSeats: course.total_seats, enrolledCount: course.enrolled_count },
-    items: rows.map((r) => ({ id: r.id, status: r.status, createdAt: r.created_at, rollNumber: r.roll_number, name: r.name, program: r.program })),
+    items: rows.map((r) => ({ id: r.id, status: r.status, createdAt: r.created_at, rollNumber: r.roll_number,
+      name: r.name, email: r.email, semester: r.semester, program: r.program })),
   });
 }));
 
 router.get('/courses/:id/registrations.csv', admin, ah(async (req, res) => {
   const { course, rows } = await courseRegs(parseInt(req.params.id, 10) || 0);
   sendCsv(res, `${course.code}_registrations.csv`, [
-    { label: 'Roll Number', key: 'roll_number' }, { label: 'Name', key: 'name' }, { label: 'Program', key: 'program' },
-    { label: 'Status', key: 'status' }, { label: 'Registered At', key: 'created_at' },
+    { label: 'Roll Number', key: 'roll_number' }, { label: 'Name', key: 'name' }, { label: 'Email', key: 'email' },
+    { label: 'Program', key: 'program' }, { label: 'Status', key: 'status' }, { label: 'Registered At', key: 'created_at' },
   ], rows);
 }));
 
@@ -167,16 +180,33 @@ router.get('/challans', admin, ah(async (req, res) => {
   const s = `%${String(req.query.search || '').trim()}%`;
   const status = ['generated', 'paid', 'rejected'].includes(req.query.status) ? req.query.status : null;
   const { rows } = await query(
-    `SELECT ch.id, ch.challan_number, ch.term, ch.amount, ch.due_date, ch.status, ch.paid_at,
-            u.roll_number, u.name, count(*) OVER()::int AS total
+    `SELECT ch.id, ch.challan_number, ch.term, ch.amount, ch.due_date, ch.status, ch.paid_at, ch.verification_code,
+            u.roll_number, u.name, u.semester, count(*) OVER()::int AS total
        FROM challans ch JOIN users u ON u.id = ch.student_id
       WHERE ($1::text IS NULL OR ch.status = $1) AND (ch.challan_number ILIKE $2 OR u.roll_number ILIKE $2 OR u.name ILIKE $2)
       ORDER BY ch.challan_number LIMIT $3 OFFSET $4`, [status, s, limit, offset]);
   res.json({
     page, limit, total: rows[0] ? rows[0].total : 0,
     items: rows.map((c) => ({ id: c.id, challanNumber: c.challan_number, term: c.term, amount: c.amount, dueDate: c.due_date,
-      status: c.status, paidAt: c.paid_at, rollNumber: c.roll_number, name: c.name })),
+      status: c.status, paidAt: c.paid_at, verificationCode: c.status === 'paid' ? c.verification_code : null,
+      rollNumber: c.roll_number, name: c.name, semester: c.semester })),
   });
+}));
+
+router.get('/challans.csv', admin, ah(async (req, res) => {
+  const s = `%${String(req.query.search || '').trim()}%`;
+  const status = ['generated', 'paid', 'rejected'].includes(req.query.status) ? req.query.status : null;
+  const { rows } = await query(
+    `SELECT ch.challan_number, ch.term, ch.amount, ch.due_date, ch.status, ch.paid_at, u.roll_number, u.name, u.semester
+       FROM challans ch JOIN users u ON u.id = ch.student_id
+      WHERE ($1::text IS NULL OR ch.status = $1) AND (ch.challan_number ILIKE $2 OR u.roll_number ILIKE $2 OR u.name ILIKE $2)
+      ORDER BY ch.challan_number`, [status, s]);
+  sendCsv(res, `challans_${status || 'all'}.csv`, [
+    { label: 'Challan Number', key: 'challan_number' }, { label: 'Roll Number', key: 'roll_number' },
+    { label: 'Student Name', key: 'name' }, { label: 'Semester', key: 'semester' }, { label: 'Term', key: 'term' },
+    { label: 'Amount PKR', key: 'amount' }, { label: 'Due Date', key: 'due_date' }, { label: 'Status', key: 'status' },
+    { label: 'Paid At', key: 'paid_at' },
+  ], rows);
 }));
 
 router.patch('/challans/:id/reject', admin, ah(async (req, res) => {
@@ -215,7 +245,7 @@ router.patch('/settings/enforce-slots', admin, ah(async (req, res) => {
 }));
 
 /* ---------------- Exams + date sheet ---------------- */
-router.get('/exams', admin, ah(async (req, res) => {
+router.get('/exams', requireRole('admin', 'teacher'), ah(async (req, res) => {
   const ctx = await clash.loadContext({ query });
   const { byExam } = clash.allClashes(ctx);
   const { rows } = await query(
@@ -420,10 +450,17 @@ router.get('/results', admin, ah(async (req, res) => {
     grade: r.grade, gradePoints: r.grade_points, source: r.source })) });
 }));
 
+router.get('/results/courses', admin, ah(async (req, res) => {
+  const { rows } = await query(
+    `SELECT DISTINCT course_code FROM results WHERE published_at IS NOT NULL ORDER BY course_code`);
+  res.json({ courses: rows.map((r) => r.course_code) });
+}));
+
 router.get('/results/stats', admin, ah(async (req, res) => {
   const rows = await resultRows(resultFilter(req.query));
   const pct = rows.map((r) => (r.marks / r.total_marks) * 100);
   const marks = rows.map((r) => r.marks);
+  const passed = rows.filter((r) => r.grade !== 'F').length;
   res.json({
     count: rows.length,
     averageMarks: rows.length ? round2(marks.reduce((a, b) => a + b, 0) / rows.length) : null,
@@ -432,6 +469,7 @@ router.get('/results/stats', admin, ah(async (req, res) => {
     averagePercentage: rows.length ? round2(pct.reduce((a, b) => a + b, 0) / rows.length) : null,
     highestPercentage: rows.length ? round2(Math.max(...pct)) : null,
     lowestPercentage: rows.length ? round2(Math.min(...pct)) : null,
+    passRate: rows.length ? round2((passed / rows.length) * 100) : null,
   });
 }));
 

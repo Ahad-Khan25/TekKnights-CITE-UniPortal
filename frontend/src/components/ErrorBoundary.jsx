@@ -1,37 +1,38 @@
 import React from 'react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 
-export class ErrorBoundary extends React.Component {
+export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, error: null };
   }
 
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  componentDidCatch(error, info) {
-    console.error('UI ErrorBoundary caught:', error, info);
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-          <div className="max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-            <h1 className="text-lg font-semibold text-slate-900">Something went wrong</h1>
-            <p className="mt-2 text-sm text-slate-600">
-              Something went wrong. Please try again.
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+          <div className="portal-card max-w-md w-full p-8 text-center">
+            <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-4">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold mb-2">Something went wrong</h1>
+            <p className="text-sm text-[var(--text-secondary)] mb-6">
+              An unexpected interface error occurred. Your session and data remain safe.
             </p>
             <button
               type="button"
               onClick={() => {
-                this.setState({ hasError: false });
+                this.setState({ hasError: false, error: null });
                 window.location.reload();
               }}
-              className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
             >
-              Reload Page
+              <RotateCcw className="w-4 h-4" />
+              Reload Portal
             </button>
           </div>
         </div>

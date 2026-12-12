@@ -146,6 +146,7 @@ router.delete('/:id', registrationLimiter, ah(async (req, res) => {
 router.get('/my', ah(async (req, res) => {
   const { rows } = await query(
     `SELECT r.id, r.status, r.created_at, c.id AS course_id, c.code, c.title, c.credit_hours,
+            c.department, c.total_seats, c.enrolled_count,
             CASE WHEN r.status = 'waitlisted' THEN (
               SELECT count(*) FROM registrations w WHERE w.course_id = r.course_id AND w.status = 'waitlisted'
                  AND (w.created_at, w.id) <= (r.created_at, r.id)) END AS position
@@ -154,7 +155,8 @@ router.get('/my', ah(async (req, res) => {
       ORDER BY r.status, c.code`, [req.user.id]);
   const items = rows.map((r) => ({
     id: r.id, status: r.status, createdAt: r.created_at, courseId: r.course_id, code: r.code, title: r.title,
-    creditHours: r.credit_hours, waitlistPosition: r.position ? Number(r.position) : null,
+    creditHours: r.credit_hours, department: r.department, totalSeats: r.total_seats, enrolledCount: r.enrolled_count,
+    waitlistPosition: r.position ? Number(r.position) : null,
   }));
   res.json({
     registered: items.filter((i) => i.status === 'registered'),

@@ -12,10 +12,11 @@ async function coursesForSemester(semester) {
   let list = cache.get(key);
   if (!list) {
     const { rows } = await query(
-      `SELECT id, code, title, credit_hours, total_seats, enrolled_count
+      `SELECT id, code, title, credit_hours, department, total_seats, enrolled_count
          FROM courses WHERE semester = $1 ORDER BY code`, [semester]);
     list = rows.map((c) => ({
       id: c.id, code: c.code, title: c.title, creditHours: c.credit_hours,
+      department: c.department,
       totalSeats: c.total_seats, enrolledCount: c.enrolled_count,
       remainingSeats: Math.max(0, c.total_seats - c.enrolled_count),
     }));
