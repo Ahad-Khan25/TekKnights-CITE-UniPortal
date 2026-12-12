@@ -34,4 +34,15 @@ const verifyLimiter = rateLimit({
   handler: handler('Too many verification attempts. Please wait a minute and try again.'),
 });
 
-module.exports = { loginLimiter, registrationLimiter, verifyLimiter };
+// 12 forgot/reset password requests / minute per IP + identifier (each code also self-expires after 5 wrong guesses)
+const passwordResetLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `pr|${req.ip}|${String((req.body && req.body.identifier) || '').toLowerCase()}`,
+  handler: handler('Too many password reset attempts. Please wait a minute and try again.'),
+  validate: { keyGeneratorIpFallback: false },
+});
+
+module.exports = { loginLimiter, registrationLimiter, verifyLimiter, passwordResetLimiter };

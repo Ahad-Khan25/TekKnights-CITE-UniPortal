@@ -21,11 +21,13 @@ import {
   ShieldCheck,
   ClipboardCheck,
   Users,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../api/client';
 import BrandLogo from './BrandLogo';
+import ChangePasswordModal from './ChangePasswordModal';
 
 const NAV_BY_ROLE = {
   student: [
@@ -60,6 +62,7 @@ export default function PortalLayout() {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [changePassOpen, setChangePassOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -202,11 +205,20 @@ export default function PortalLayout() {
 
           <button
             type="button"
+            onClick={() => setChangePassOpen(true)}
+            className="w-full flex items-center gap-3 px-4 py-2 rounded-2xl text-xs font-semibold text-white/90 hover:bg-white/14 hover:text-white transition-all cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4 text-[#E3C49B]" />
+            <span>Change Password</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               logout();
               navigate('/login');
             }}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold text-white/90 hover:bg-white/18 hover:text-white transition-all cursor-pointer"
+            className="w-full flex items-center gap-3 px-4 py-2 rounded-2xl text-xs font-semibold text-white/90 hover:bg-white/18 hover:text-white transition-all cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             <span>Logout</span>
@@ -331,6 +343,8 @@ export default function PortalLayout() {
           <Outlet />
         </main>
       </div>
+
+      {changePassOpen && <ChangePasswordModal onClose={() => setChangePassOpen(false)} />}
     </div>
   );
 }

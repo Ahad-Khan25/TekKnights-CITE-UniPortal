@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import BrandLogo from '../components/BrandLogo';
+import ForgotPasswordModal from '../components/ForgotPasswordModal';
 
 const DEMO_STUDENTS = [
   {
@@ -88,6 +89,7 @@ export default function Login({ defaultMode }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [shakeKey, setShakeKey] = useState(0);
   const [parallax, setParallax] = useState({ x: 0, y: 0 });
+  const [forgotOpen, setForgotOpen] = useState(false);
 
   const { user, login } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -315,12 +317,21 @@ export default function Login({ defaultMode }) {
               </div>
 
               <div>
-                <label
-                  htmlFor="password"
-                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
-                >
-                  Password
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="password"
+                    className="block text-xs font-semibold text-[var(--text-secondary)]"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setForgotOpen(true)}
+                    className="text-xs font-bold text-[#76599C] dark:text-[#E3C49B] hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
                 <div className="relative group">
                   <Lock className="w-4 h-4 text-[var(--text-muted)] group-focus-within:text-[#76599C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
                   <input
@@ -494,6 +505,18 @@ export default function Login({ defaultMode }) {
       <footer className="relative z-10 w-full max-w-7xl mx-auto text-center lg:text-right text-[11px] text-white/75">
         UniAxis · COMSATS University Islamabad, Abbottabad Campus · CITE 2026
       </footer>
+
+      {forgotOpen && (
+        <ForgotPasswordModal
+          initialIdentifier={identifier}
+          onClose={() => setForgotOpen(false)}
+          onResetSuccess={(resetId) => {
+            setIdentifier(resetId);
+            setPassword('');
+            setErrorMsg('');
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -8,7 +8,7 @@ const DATA = path.join(__dirname, '..', 'data');
 const load = (f) => JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8'));
 
 const TABLES = [
-  'teacher_courses', 'attendance', 'notifications', 'results', 'exam_attempts', 'exams', 'settings', 'registration_slots',
+  'password_resets', 'teacher_courses', 'attendance', 'notifications', 'results', 'exam_attempts', 'exams', 'settings', 'registration_slots',
   'registration_windows', 'challans', 'registrations', 'courses', 'users',
 ];
 

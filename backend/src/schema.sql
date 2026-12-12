@@ -145,6 +145,22 @@ CREATE TABLE teacher_courses (
   UNIQUE (teacher_id, course_id)
 );
 
+CREATE TABLE password_resets (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('requested','issued','used','expired','dismissed')),
+  code_hash TEXT,
+  attempts INT NOT NULL DEFAULT 0,
+  requested_at TIMESTAMPTZ,
+  issued_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  used_at TIMESTAMPTZ,
+  issued_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_password_resets_user ON password_resets(user_id, status);
+ALTER TABLE password_resets ENABLE ROW LEVEL SECURITY;
+
 -- Indexes for registration-day load
 CREATE INDEX idx_users_roll ON users(roll_number);
 CREATE INDEX idx_users_email ON users(lower(email));

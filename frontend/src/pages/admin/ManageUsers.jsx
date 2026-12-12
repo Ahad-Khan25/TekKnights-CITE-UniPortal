@@ -13,6 +13,8 @@ import {
   X,
   BookOpen,
   Check,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
@@ -80,6 +82,44 @@ export default function ManageUsers() {
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'student'|'teacher', id, name, rollNumber }
   const [deleting, setDeleting] = useState(false);
 
+  // Password reset requests & one-time code modal
+  const [resetRequests, setResetRequests] = useState([]);
+  const [issuedCodeModal, setIssuedCodeModal] = useState(null); // { code, validMinutes, user }
+  const [issuingUserId, setIssuingUserId] = useState(null);
+
+  const loadResetRequests = useCallback(async () => {
+    try {
+      const res = await api.get('/api/admin/password-resets');
+      setResetRequests(res.items || []);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  const handleIssueResetCode = async (userId) => {
+    setIssuingUserId(userId);
+    try {
+      const res = await api.post(`/api/admin/users/${userId}/reset-code`, {});
+      setIssuedCodeModal(res);
+      toast.success(res.message || 'One-time reset code generated');
+      loadResetRequests();
+    } catch (err) {
+      toast.error(err.message || 'Failed to generate reset code');
+    } finally {
+      setIssuingUserId(null);
+    }
+  };
+
+  const handleDismissResetRequest = async (reqId) => {
+    try {
+      await api.patch(`/api/admin/password-resets/${reqId}/dismiss`, {});
+      setResetRequests((prev) => prev.filter((r) => r.id !== reqId));
+      toast.success('Reset request dismissed');
+    } catch (err) {
+      toast.error(err.message || 'Could not dismiss request');
+    }
+  };
+
   const loadAllCourses = useCallback(async () => {
     try {
       const res = await api.get('/api/admin/course-options');
@@ -129,7 +169,8 @@ export default function ManageUsers() {
 
   useEffect(() => {
     loadAllCourses();
-  }, [loadAllCourses]);
+    loadResetRequests();
+  }, [loadAllCourses, loadResetRequests]);
 
   useEffect(() => {
     loadStudents(stuPage, stuSearch);
@@ -376,6 +417,53 @@ export default function ManageUsers() {
         </div>
       </div>
 
+      {/* Pending Password Reset Requests Banner */}
+      {resetRequests.length > 0 && (
+        <div className="portal-card p-4 border-amber-500/40 bg-amber-500/8 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              <KeyRound className="w-4 h-4" />
+              <span>Password Reset Requests ({resetRequests.length})</span>
+            </span>
+          </div>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {resetRequests.map((r) => (
+              <div
+                key={r.id}
+                className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                    {r.rollNumber}
+                  </span>{' '}
+                  · <strong>{r.name}</strong> ({r.role}) ·{' '}
+                  <span className="text-[var(--text-secondary)]">
+                    {r.status === 'issued' ? 'Code issued (awaiting use)' : 'Requested reset code'}
+                  </span>
+                </div>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={issuingUserId === r.userId}
+                    onClick={() => handleIssueResetCode(r.userId)}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {r.status === 'issued' ? 'Re-issue Code' : 'Issue Code'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDismissResetRequest(r.id)}
+                    className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Role Tabs */}
       <div className="inline-flex p-1 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
         <button
@@ -505,6 +593,16 @@ export default function ManageUsers() {
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={issuingUserId === s.id}
+                            onClick={() => handleIssueResetCode(s.id)}
+                            title="Generate one-time password reset code"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            <span>Reset Code</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditStudent(s)}
@@ -691,6 +789,16 @@ export default function ManageUsers() {
                             >
                               <BookOpen className="w-3 h-3" />
                               <span>Courses ({assigned.length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={issuingUserId === t.id}
+                              onClick={() => handleIssueResetCode(t.id)}
+                              title="Generate one-time password reset code"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              <span>Reset Code</span>
                             </button>
                             <button
                               type="button"
@@ -1244,6 +1352,59 @@ export default function ManageUsers() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ISSUED RESET CODE MODAL */}
+      {issuedCodeModal && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>One-Time Reset Code</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIssuedCodeModal(null)}
+                className="p-1 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Share this code with{' '}
+              <strong className="text-[var(--text-primary)]">{issuedCodeModal.user?.name}</strong> (
+              <span className="font-mono">{issuedCodeModal.user?.rollNumber}</span>). They can enter
+              it on the Login page under <strong>Forgot password? → Have a Code</strong>. Valid for{' '}
+              {issuedCodeModal.validMinutes || 30} minutes (single use).
+            </p>
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <span className="font-mono text-lg font-extrabold tracking-widest text-indigo-600 dark:text-indigo-400">
+                {issuedCodeModal.code}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(issuedCodeModal.code);
+                  toast.success('Reset code copied to clipboard');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </button>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIssuedCodeModal(null)}
+                className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

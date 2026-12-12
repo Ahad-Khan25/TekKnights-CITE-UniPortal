@@ -10,6 +10,7 @@ const { gradeFor, round2 } = require('../lib/grading');
 const clash = require('../lib/clash');
 const X = require('../lib/examLogic');
 const { ensureTeacherTables } = require('../lib/teacherCourses');
+const { ensurePasswordResetTable, generateResetCode, CODE_TTL_MINUTES } = require('../lib/passwordResets');
 const courses = require('./courses');
 
 const admin = requireRole('admin');
@@ -505,6 +506,83 @@ router.delete('/teachers/:id', admin, ah(async (req, res) => {
     return cur;
   });
   res.json({ message: `Faculty member ${deleted.name} (${deleted.roll_number}) removed.` });
+}));
+
+/* ---------------- Password reset requests ---------------- */
+router.get('/password-resets', admin, ah(async (req, res) => {
+  await ensurePasswordResetTable();
+  // Expire stale issued codes so the list stays accurate
+  await query(`UPDATE password_resets SET status = 'expired' WHERE status = 'issued' AND expires_at <= now()`);
+  const { rows } = await query(
+    `SELECT pr.id, pr.status, pr.requested_at, pr.issued_at, pr.expires_at,
+            u.id AS user_id, u.name, u.roll_number, u.email, u.role
+       FROM password_resets pr JOIN users u ON u.id = pr.user_id
+      WHERE pr.status IN ('requested','issued')
+      ORDER BY (pr.status = 'requested') DESC, COALESCE(pr.requested_at, pr.issued_at) DESC
+      LIMIT 100`);
+  res.json({
+    items: rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      requestedAt: r.requested_at,
+      issuedAt: r.issued_at,
+      expiresAt: r.expires_at,
+      userId: r.user_id,
+      name: r.name,
+      rollNumber: r.roll_number,
+      email: r.email,
+      role: r.role,
+    })),
+  });
+}));
+
+// Generate a one-time reset code for a student/teacher (shown to the admin ONCE)
+router.post('/users/:id/reset-code', admin, ah(async (req, res) => {
+  await ensurePasswordResetTable();
+  const userId = parseInt(req.params.id, 10) || 0;
+  const { rows: [u] } = await query(
+    `SELECT id, name, roll_number, role FROM users WHERE id = $1 AND role IN ('student','teacher')`, [userId]);
+  if (!u) throw new AppError(404, 'NOT_FOUND', 'Student or teacher not found.');
+
+  const code = generateResetCode(8);
+  const codeHash = await bcrypt.hash(code, 10);
+  const out = await tx(async (db) => {
+    // Any earlier issued code stops working
+    await db.query(`UPDATE password_resets SET status = 'expired' WHERE user_id = $1 AND status = 'issued'`, [u.id]);
+    const { rows: [open] } = await db.query(
+      `SELECT id FROM password_resets WHERE user_id = $1 AND status = 'requested' ORDER BY id DESC LIMIT 1 FOR UPDATE`, [u.id]);
+    if (open) {
+      const { rows: [r] } = await db.query(
+        `UPDATE password_resets
+            SET status = 'issued', code_hash = $2, attempts = 0, issued_at = now(),
+                expires_at = now() + ($3 || ' minutes')::interval, issued_by = $4
+          WHERE id = $1 RETURNING expires_at`,
+        [open.id, codeHash, String(CODE_TTL_MINUTES), req.user.id]);
+      return r;
+    }
+    const { rows: [r] } = await db.query(
+      `INSERT INTO password_resets (user_id, status, code_hash, issued_at, expires_at, issued_by)
+       VALUES ($1, 'issued', $2, now(), now() + ($3 || ' minutes')::interval, $4) RETURNING expires_at`,
+      [u.id, codeHash, String(CODE_TTL_MINUTES), req.user.id]);
+    return r;
+  });
+
+  res.status(201).json({
+    code,
+    expiresAt: out.expires_at,
+    validMinutes: CODE_TTL_MINUTES,
+    user: { id: u.id, name: u.name, rollNumber: u.roll_number, role: u.role },
+    message: `Reset code generated for ${u.name} (${u.roll_number}). It works once and expires in ${CODE_TTL_MINUTES} minutes.`,
+  });
+}));
+
+router.patch('/password-resets/:id/dismiss', admin, ah(async (req, res) => {
+  await ensurePasswordResetTable();
+  const { rows } = await query(
+    `UPDATE password_resets SET status = 'dismissed' WHERE id = $1 AND status IN ('requested','issued') RETURNING id`,
+    [parseInt(req.params.id, 10) || 0]);
+  if (!rows[0]) throw new AppError(404, 'NOT_FOUND', 'Reset request not found or already closed.');
+  res.json({ message: 'Reset request dismissed.' });
 }));
 
 /* ---------------- Courses ---------------- */
