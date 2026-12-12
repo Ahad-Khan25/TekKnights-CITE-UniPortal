@@ -41,6 +41,7 @@ app.use('/api/exams', require('./routes/exams'));
 app.use('/api/results', require('./routes/results'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/teacher', require('./routes/teacher'));
 app.use('/api', notFound);
 
 // Serve the built React app (single service in production)

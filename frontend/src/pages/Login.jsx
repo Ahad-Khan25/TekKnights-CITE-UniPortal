@@ -55,13 +55,24 @@ const DEMO_STUDENTS = [
   },
 ];
 
-const DEMO_ADMIN = {
-  id: 'ADMIN-001',
-  password: 'Admin@123',
-  name: 'Portal Administrator',
-  badge: 'ADMIN',
-  note: 'Courses, challans, windows, clashes & results',
-};
+const DEMO_STAFF = [
+  {
+    id: 'ADMIN-001',
+    password: 'Admin@123',
+    name: 'Portal Admin',
+    badge: 'ADMIN',
+    badgeClass: 'bg-[#76599C] text-white',
+    note: 'Courses, challans, clashes & results',
+  },
+  {
+    id: 'TCH-001',
+    password: 'Teacher@123',
+    name: 'Faculty Teacher',
+    badge: 'TEACHER',
+    badgeClass: 'bg-[#A5937B] text-white',
+    note: 'Course roster, attendance & quizzes',
+  },
+];
 
 export default function Login({ defaultMode }) {
   const location = useLocation();
@@ -413,33 +424,41 @@ export default function Login({ defaultMode }) {
                 })}
               </div>
 
-              {/* Admin Demo Account */}
-              <button
-                type="button"
-                onClick={() => fillDemoAccount('staff', DEMO_ADMIN.id, DEMO_ADMIN.password)}
-                className={`w-full text-left px-3 py-2 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                  identifier === DEMO_ADMIN.id
-                    ? 'bg-[#AF9AC9]/22 dark:bg-[#AF9AC9]/18 border-[#76599C] dark:border-[#AF9AC9]'
-                    : 'bg-[#E3C49B]/32 dark:bg-[#2C2520]/75 border-[#A5937B]/55 hover:border-[#76599C]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold font-mono text-[var(--text-primary)]">
-                      {DEMO_ADMIN.id}
-                    </span>
-                    <span className="text-[10.5px] font-mono text-[var(--text-secondary)]">
-                      Pass: {DEMO_ADMIN.password}
-                    </span>
-                  </div>
-                  <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                    {DEMO_ADMIN.name} · {DEMO_ADMIN.note}
-                  </div>
-                </div>
-                <span className="px-2 py-0.5 rounded-md bg-[#76599C] text-white text-[9.5px] font-extrabold tracking-wider shrink-0">
-                  {DEMO_ADMIN.badge}
-                </span>
-              </button>
+              {/* Admin & Teacher Demo Accounts */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {DEMO_STAFF.map((staff) => {
+                  const selected = identifier === staff.id;
+                  return (
+                    <button
+                      key={staff.id}
+                      type="button"
+                      onClick={() => fillDemoAccount('staff', staff.id, staff.password)}
+                      className={`text-left px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#AF9AC9]/22 dark:bg-[#AF9AC9]/18 border-[#76599C] dark:border-[#AF9AC9]'
+                          : 'bg-[#E3C49B]/32 dark:bg-[#2C2520]/75 border-[#A5937B]/55 hover:border-[#76599C]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-bold font-mono text-[var(--text-primary)] truncate">
+                          {staff.id}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold tracking-wider shrink-0 ${staff.badgeClass}`}
+                        >
+                          {staff.badge}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate mt-0.5">
+                        Pass: {staff.password}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-secondary)] truncate">
+                        {staff.note}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

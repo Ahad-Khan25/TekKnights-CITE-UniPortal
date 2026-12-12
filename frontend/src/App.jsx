@@ -26,6 +26,7 @@ import ChallanManagement from './pages/admin/ChallanManagement';
 import RegistrationControl from './pages/admin/RegistrationControl';
 import ManageExams from './pages/admin/ManageExams';
 import PublishResults from './pages/admin/PublishResults';
+import TeacherAttendance from './pages/teacher/TeacherAttendance';
 
 export default function App() {
   return (
@@ -77,7 +78,7 @@ export default function App() {
                   <Route path="results" element={<PublishResults />} />
                 </Route>
 
-                {/* Teacher Route */}
+                {/* Teacher Routes */}
                 <Route
                   path="/teacher"
                   element={
@@ -86,7 +87,8 @@ export default function App() {
                     </RequireAuth>
                   }
                 >
-                  <Route index element={<ManageExams />} />
+                  <Route index element={<TeacherAttendance />} />
+                  <Route path="exams" element={<ManageExams />} />
                 </Route>
 
                 <Route path="*" element={<Navigate to="/" replace />} />

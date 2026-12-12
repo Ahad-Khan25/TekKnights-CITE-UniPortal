@@ -126,6 +126,17 @@ CREATE TABLE notifications (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+CREATE TABLE attendance (
+  id SERIAL PRIMARY KEY,
+  course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  student_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_date DATE NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('present','absent','late','excused')),
+  marked_by INT REFERENCES users(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (course_id, student_id, session_date)
+);
+
 -- Indexes for registration-day load
 CREATE INDEX idx_users_roll ON users(roll_number);
 CREATE INDEX idx_users_email ON users(lower(email));
@@ -139,6 +150,7 @@ CREATE INDEX idx_reg_student ON registrations(student_id);
 CREATE INDEX idx_results_student ON results(student_id);
 CREATE INDEX idx_attempts_exam ON exam_attempts(exam_id);
 CREATE INDEX idx_notifications_student ON notifications(student_id);
+CREATE INDEX idx_attendance_course_date ON attendance(course_id, session_date);
 
 -- Block Supabase public REST access (no policies = deny all for anon/authenticated)
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
@@ -152,3 +164,4 @@ ALTER TABLE exams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE exam_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE results ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE attendance ENABLE ROW LEVEL SECURITY;

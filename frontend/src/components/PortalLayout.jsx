@@ -19,6 +19,7 @@ import {
   Sun,
   Moon,
   ShieldCheck,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -44,7 +45,8 @@ const NAV_BY_ROLE = {
     { to: '/admin/results', label: 'Publish Results', icon: FileSpreadsheet },
   ],
   teacher: [
-    { to: '/teacher', label: 'Create Online Exam', icon: FileQuestion, end: true },
+    { to: '/teacher', label: 'Roster & Attendance', icon: ClipboardCheck, end: true },
+    { to: '/teacher/exams', label: 'Create Online Exam', icon: FileQuestion },
   ],
 };
 
