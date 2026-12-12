@@ -21,6 +21,7 @@ import TakeExam from './pages/student/TakeExam';
 import MyResults from './pages/student/MyResults';
 
 import AdminDashboard from './pages/admin/AdminDashboard';
+import ManageUsers from './pages/admin/ManageUsers';
 import ManageCourses from './pages/admin/ManageCourses';
 import ChallanManagement from './pages/admin/ChallanManagement';
 import RegistrationControl from './pages/admin/RegistrationControl';
@@ -71,6 +72,7 @@ export default function App() {
                   }
                 >
                   <Route index element={<AdminDashboard />} />
+                  <Route path="users" element={<ManageUsers />} />
                   <Route path="courses" element={<ManageCourses />} />
                   <Route path="challans" element={<ChallanManagement />} />
                   <Route path="registration" element={<RegistrationControl />} />

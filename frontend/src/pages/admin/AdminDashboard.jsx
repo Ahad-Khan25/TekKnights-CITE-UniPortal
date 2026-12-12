@@ -103,7 +103,7 @@ export default function AdminDashboard() {
               <Users className="w-4 h-4" />
             </div>
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-              Active Directory
+              {stats.totalTeachers != null ? `${stats.totalTeachers} Faculty` : 'Active Directory'}
             </span>
           </div>
           <span className="text-xs text-[var(--text-secondary)] block">Total Students</span>
@@ -173,7 +173,23 @@ export default function AdminDashboard() {
         {/* Student Search Directory */}
         <div className="lg:col-span-8 portal-card overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-[var(--border-subtle)] space-y-3">
-            <h2 className="text-base font-bold">Student Lookup Directory</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold">Student Lookup Directory</h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Link
+                  to="/admin/users?tab=students&add=1"
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                >
+                  + Add Student
+                </Link>
+                <Link
+                  to="/admin/users?tab=teachers"
+                  className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-indigo-400 text-xs font-bold"
+                >
+                  Manage Teachers ({stats.totalTeachers ?? 1})
+                </Link>
+              </div>
+            </div>
 
             <form onSubmit={handleSearch} className="flex gap-2">
               <div className="relative flex-1">

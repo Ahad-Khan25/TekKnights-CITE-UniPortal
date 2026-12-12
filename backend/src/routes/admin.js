@@ -1,9 +1,10 @@
 const router = require('express').Router();
+const bcrypt = require('bcryptjs');
 const { query, tx } = require('../db');
 const { auth } = require('../middleware/auth');
 const { requireRole } = require('../middleware/requireRole');
 const { AppError, ah } = require('../middleware/errorHandler');
-const { parsePaging } = require('../lib/codes');
+const { parsePaging, verificationCode } = require('../lib/codes');
 const { sendCsv } = require('../lib/csv');
 const { gradeFor, round2 } = require('../lib/grading');
 const clash = require('../lib/clash');
@@ -15,8 +16,9 @@ router.use(auth);
 
 /* ---------------- Dashboard ---------------- */
 router.get('/stats', admin, ah(async (req, res) => {
-  const [students, ch, today, activeRegs, full] = await Promise.all([
+  const [students, teachers, ch, today, activeRegs, full] = await Promise.all([
     query(`SELECT count(*)::int AS n FROM users WHERE role = 'student'`),
+    query(`SELECT count(*)::int AS n FROM users WHERE role = 'teacher'`),
     query(`SELECT status, count(*)::int AS n FROM challans GROUP BY status`),
     query(`SELECT count(*)::int AS n FROM registrations
             WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date = (now() AT TIME ZONE 'Asia/Karachi')::date
@@ -32,6 +34,7 @@ router.get('/stats', admin, ah(async (req, res) => {
   const paid = c.paid || 0, unpaid = c.generated || 0, rejected = c.rejected || 0;
   res.json({
     totalStudents: students.rows[0].n,
+    totalTeachers: teachers.rows[0].n,
     challans: { paid, unpaid, generated: unpaid, rejected, total: paid + unpaid + rejected },
     registrationsToday: today.rows[0].n,
     totalRegistrations: activeRegs.rows[0].n,
@@ -42,27 +45,357 @@ router.get('/stats', admin, ah(async (req, res) => {
   });
 }));
 
-/* ---------------- Students ---------------- */
+/* ---------------- Students (List + Add + Edit + Delete) ---------------- */
 router.get('/students', admin, ah(async (req, res) => {
   const { page, limit, offset } = parsePaging(req.query);
   const s = `%${String(req.query.search || '').trim()}%`;
   const { rows } = await query(
-    `SELECT u.id, u.name, u.roll_number, u.email, u.semester, u.program, u.fee_defaulter,
-            ch.status AS fee_status,
+    `SELECT u.id, u.name, u.roll_number, u.email, u.semester, u.program, u.department, u.fee_defaulter,
+            ch.status AS fee_status, ch.challan_number, ch.amount AS fee_amount,
             COALESCE((SELECT SUM(c.credit_hours)::int FROM registrations r JOIN courses c ON c.id = r.course_id
                        WHERE r.student_id = u.id AND r.status = 'registered'), 0) AS registered_credits,
             COALESCE((SELECT ROUND(SUM(res.grade_points * res.credit_hours) / NULLIF(SUM(res.credit_hours), 0), 2)
                        FROM results res WHERE res.student_id = u.id AND res.published_at IS NOT NULL), 0) AS cgpa,
             count(*) OVER()::int AS total
        FROM users u LEFT JOIN challans ch ON ch.student_id = u.id
-      WHERE u.role = 'student' AND (u.name ILIKE $1 OR u.roll_number ILIKE $1)
+      WHERE u.role = 'student' AND (u.name ILIKE $1 OR u.roll_number ILIKE $1 OR u.email ILIKE $1)
       ORDER BY u.roll_number LIMIT $2 OFFSET $3`, [s, limit, offset]);
   res.json({
     page, limit, total: rows[0] ? rows[0].total : 0,
     items: rows.map((u) => ({ id: u.id, name: u.name, rollNumber: u.roll_number, email: u.email, semester: u.semester,
-      program: u.program, feeDefaulter: u.fee_defaulter, feeStatus: u.fee_status,
+      program: u.program, department: u.department, feeDefaulter: u.fee_defaulter, feeStatus: u.fee_status,
+      challanNumber: u.challan_number, feeAmount: u.fee_amount,
       registeredCredits: u.registered_credits, cgpa: Number(u.cgpa || 0) })),
   });
+}));
+
+router.post('/students', admin, ah(async (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const rollNumber = String(b.rollNumber || '').trim().toUpperCase();
+  const email = String(b.email || '').trim().toLowerCase();
+  const password = String(b.password || '').trim();
+  const semester = parseInt(b.semester, 10);
+  const program = String(b.program || 'BCS').trim().toUpperCase() || 'BCS';
+  const department = String(b.department || 'Computer Science').trim() || 'Computer Science';
+  const feeDefaulter = !!b.feeDefaulter;
+  const feeStatus = ['generated', 'paid'].includes(b.feeStatus) ? b.feeStatus : 'generated';
+  const feeAmount = Math.max(1000, parseInt(b.feeAmount, 10) || 58000);
+
+  if (!name) throw new AppError(400, 'BAD_INPUT', 'Student name is required.');
+  if (!rollNumber || rollNumber.length < 4) throw new AppError(400, 'BAD_INPUT', 'Valid Roll Number is required (e.g. FA24-BCS-210).');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError(400, 'BAD_INPUT', 'Valid university email is required.');
+  if (password.length < 6) throw new AppError(400, 'BAD_INPUT', 'Password must be at least 6 characters.');
+  if (Number.isNaN(semester) || semester < 1 || semester > 8) throw new AppError(400, 'BAD_INPUT', 'Semester must be between 1 and 8.');
+
+  const passwordHash = await bcrypt.hash(password, 10);
+
+  try {
+    const created = await tx(async (db) => {
+      const { rows: [u] } = await db.query(
+        `INSERT INTO users (name, roll_number, email, password_hash, role, semester, department, program, fee_defaulter)
+         VALUES ($1,$2,$3,$4,'student',$5,$6,$7,$8)
+         RETURNING id, name, roll_number, email, semester, department, program, fee_defaulter`,
+        [name, rollNumber, email, passwordHash, semester, department, program, feeDefaulter]
+      );
+
+      // Safe challan number in 01000..08999 range so it never collides with seeded 00001..00200 or fake 9xxxx test cases
+      const challanNum = `CH-2027S-${String(1000 + u.id).padStart(5, '0')}`;
+      let vCode = null;
+      if (feeStatus === 'paid') {
+        for (let tries = 0; tries < 8; tries++) {
+          const cand = verificationCode(8);
+          const { rows: dup } = await db.query('SELECT 1 FROM challans WHERE verification_code = $1', [cand]);
+          if (!dup.length) { vCode = cand; break; }
+        }
+      }
+
+      await db.query(
+        `INSERT INTO challans (challan_number, student_id, term, amount, due_date, status, paid_at, verification_code)
+         VALUES ($1,$2,'Spring 2027',$3,'2027-01-10',$4, CASE WHEN $4 = 'paid' THEN now() ELSE NULL END, $5)`,
+        [challanNum, u.id, feeAmount, feeStatus, vCode]
+      );
+
+      await db.query(
+        `INSERT INTO registration_slots (student_id, slot_start, slot_end)
+         VALUES ($1, '2027-01-06T09:00:00+05:00', '2027-01-06T17:00:00+05:00')
+         ON CONFLICT (student_id) DO NOTHING`,
+        [u.id]
+      );
+
+      return { ...u, challanNumber: challanNum, feeStatus, feeAmount };
+    });
+
+    res.status(201).json({
+      student: {
+        id: created.id,
+        name: created.name,
+        rollNumber: created.roll_number,
+        email: created.email,
+        semester: created.semester,
+        program: created.program,
+        department: created.department,
+        feeDefaulter: created.fee_defaulter,
+        feeStatus: created.feeStatus,
+        challanNumber: created.challanNumber,
+        feeAmount: created.feeAmount,
+        registeredCredits: 0,
+        cgpa: 0,
+      },
+      message: `Student ${created.name} (${created.roll_number}) added with Spring 2027 challan ${created.challanNumber}.`,
+    });
+  } catch (e) {
+    if (e.code === '23505') throw new AppError(409, 'DUPLICATE', 'A user with that Roll Number or email already exists.');
+    throw e;
+  }
+}));
+
+router.patch('/students/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10) || 0;
+  const b = req.body || {};
+
+  const out = await tx(async (db) => {
+    const { rows: [cur] } = await db.query(
+      `SELECT * FROM users WHERE id = $1 AND role = 'student' FOR UPDATE`,
+      [id]
+    );
+    if (!cur) throw new AppError(404, 'NOT_FOUND', 'Student not found.');
+
+    const name = b.name !== undefined ? String(b.name || '').trim() : cur.name;
+    const rollNumber = b.rollNumber !== undefined ? String(b.rollNumber || '').trim().toUpperCase() : cur.roll_number;
+    const email = b.email !== undefined ? String(b.email || '').trim().toLowerCase() : cur.email;
+    const semester = b.semester !== undefined ? parseInt(b.semester, 10) : cur.semester;
+    const program = b.program !== undefined ? (String(b.program || '').trim().toUpperCase() || cur.program) : cur.program;
+    const department = b.department !== undefined ? (String(b.department || '').trim() || cur.department) : cur.department;
+    const feeDefaulter = b.feeDefaulter !== undefined ? !!b.feeDefaulter : cur.fee_defaulter;
+
+    if (!name) throw new AppError(400, 'BAD_INPUT', 'Student name is required.');
+    if (!rollNumber || rollNumber.length < 4) throw new AppError(400, 'BAD_INPUT', 'Valid Roll Number is required.');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError(400, 'BAD_INPUT', 'Valid email is required.');
+    if (Number.isNaN(semester) || semester < 1 || semester > 8) throw new AppError(400, 'BAD_INPUT', 'Semester must be 1–8.');
+
+    let passwordHash = cur.password_hash;
+    if (b.password !== undefined && String(b.password).trim() !== '') {
+      const pw = String(b.password).trim();
+      if (pw.length < 6) throw new AppError(400, 'BAD_INPUT', 'New password must be at least 6 characters.');
+      passwordHash = await bcrypt.hash(pw, 10);
+    }
+
+    const { rows: [u] } = await db.query(
+      `UPDATE users
+          SET name = $2, roll_number = $3, email = $4, password_hash = $5,
+              semester = $6, program = $7, department = $8, fee_defaulter = $9
+        WHERE id = $1
+        RETURNING id, name, roll_number, email, semester, program, department, fee_defaulter`,
+      [id, name, rollNumber, email, passwordHash, semester, program, department, feeDefaulter]
+    );
+
+    if (b.feeStatus && ['generated', 'paid', 'rejected'].includes(b.feeStatus)) {
+      const { rows: [ch] } = await db.query('SELECT * FROM challans WHERE student_id = $1 FOR UPDATE', [id]);
+      if (ch) {
+        let code = ch.verification_code;
+        if (b.feeStatus === 'paid' && !code) {
+          code = verificationCode(8);
+        }
+        await db.query(
+          `UPDATE challans
+              SET status = $2::text,
+                  paid_at = CASE WHEN $2::text = 'paid' THEN COALESCE(paid_at, now()) ELSE paid_at END,
+                  verification_code = CASE WHEN $2::text = 'paid' THEN $3::text ELSE verification_code END
+            WHERE id = $1`,
+          [ch.id, b.feeStatus, code]
+        );
+      }
+    }
+
+    return u;
+  }).catch((e) => {
+    if (e.code === '23505') throw new AppError(409, 'DUPLICATE', 'Roll Number or email already belongs to another user.');
+    throw e;
+  });
+
+  res.json({
+    student: {
+      id: out.id,
+      name: out.name,
+      rollNumber: out.roll_number,
+      email: out.email,
+      semester: out.semester,
+      program: out.program,
+      department: out.department,
+      feeDefaulter: out.fee_defaulter,
+    },
+    message: `Student ${out.name} (${out.roll_number}) updated.`,
+  });
+}));
+
+router.delete('/students/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10) || 0;
+  const deleted = await tx(async (db) => {
+    const { rows: [cur] } = await db.query(
+      `SELECT id, name, roll_number FROM users WHERE id = $1 AND role = 'student' FOR UPDATE`,
+      [id]
+    );
+    if (!cur) throw new AppError(404, 'NOT_FOUND', 'Student not found.');
+
+    // Release seats for any active registered courses
+    const { rows: regCourses } = await db.query(
+      `SELECT course_id FROM registrations WHERE student_id = $1 AND status = 'registered'`,
+      [id]
+    );
+    for (const r of regCourses) {
+      await db.query(
+        `UPDATE courses SET enrolled_count = GREATEST(0, enrolled_count - 1) WHERE id = $1`,
+        [r.course_id]
+      );
+    }
+
+    const { rows: [attTbl] } = await db.query(`SELECT to_regclass('public.attendance') IS NOT NULL AS ok`);
+    if (attTbl && attTbl.ok) {
+      await db.query('DELETE FROM attendance WHERE student_id = $1', [id]);
+    }
+    await db.query('DELETE FROM notifications WHERE student_id = $1', [id]);
+    await db.query('DELETE FROM exam_attempts WHERE student_id = $1', [id]);
+    await db.query('DELETE FROM results WHERE student_id = $1', [id]);
+    await db.query('DELETE FROM registrations WHERE student_id = $1', [id]);
+    await db.query('DELETE FROM registration_slots WHERE student_id = $1', [id]);
+    await db.query('DELETE FROM challans WHERE student_id = $1', [id]);
+    await db.query('DELETE FROM users WHERE id = $1', [id]);
+    return cur;
+  });
+  courses.invalidate();
+  res.json({ message: `Student ${deleted.name} (${deleted.roll_number}) removed.` });
+}));
+
+/* ---------------- Teachers (List + Add + Edit + Delete) ---------------- */
+router.get('/teachers', admin, ah(async (req, res) => {
+  const { page, limit, offset } = parsePaging(req.query);
+  const s = `%${String(req.query.search || '').trim()}%`;
+  const { rows } = await query(
+    `SELECT u.id, u.name, u.roll_number, u.email, u.department, u.created_at,
+            count(*) OVER()::int AS total
+       FROM users u
+      WHERE u.role = 'teacher'
+        AND (u.name ILIKE $1 OR u.roll_number ILIKE $1 OR u.email ILIKE $1 OR COALESCE(u.department, '') ILIKE $1)
+      ORDER BY u.roll_number LIMIT $2 OFFSET $3`,
+    [s, limit, offset]
+  );
+  res.json({
+    page,
+    limit,
+    total: rows[0] ? rows[0].total : 0,
+    items: rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      rollNumber: t.roll_number,
+      email: t.email,
+      department: t.department || 'Computer Science',
+      createdAt: t.created_at,
+    })),
+  });
+}));
+
+router.post('/teachers', admin, ah(async (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const rollNumber = String(b.rollNumber || '').trim().toUpperCase();
+  const email = String(b.email || '').trim().toLowerCase();
+  const password = String(b.password || '').trim();
+  const department = String(b.department || 'Computer Science').trim() || 'Computer Science';
+
+  if (!name) throw new AppError(400, 'BAD_INPUT', 'Teacher name is required.');
+  if (!rollNumber || rollNumber.length < 3) throw new AppError(400, 'BAD_INPUT', 'Faculty / Staff ID is required (e.g. TCH-002).');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError(400, 'BAD_INPUT', 'Valid university email is required.');
+  if (password.length < 6) throw new AppError(400, 'BAD_INPUT', 'Password must be at least 6 characters.');
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  try {
+    const { rows: [t] } = await query(
+      `INSERT INTO users (name, roll_number, email, password_hash, role, department)
+       VALUES ($1,$2,$3,$4,'teacher',$5)
+       RETURNING id, name, roll_number, email, department, created_at`,
+      [name, rollNumber, email, passwordHash, department]
+    );
+    res.status(201).json({
+      teacher: {
+        id: t.id,
+        name: t.name,
+        rollNumber: t.roll_number,
+        email: t.email,
+        department: t.department,
+        createdAt: t.created_at,
+      },
+      message: `Faculty member ${t.name} (${t.roll_number}) added.`,
+    });
+  } catch (e) {
+    if (e.code === '23505') throw new AppError(409, 'DUPLICATE', 'A user with that Staff ID or email already exists.');
+    throw e;
+  }
+}));
+
+router.patch('/teachers/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10) || 0;
+  const b = req.body || {};
+  const { rows: [cur] } = await query(`SELECT * FROM users WHERE id = $1 AND role = 'teacher'`, [id]);
+  if (!cur) throw new AppError(404, 'NOT_FOUND', 'Teacher not found.');
+
+  const name = b.name !== undefined ? String(b.name || '').trim() : cur.name;
+  const rollNumber = b.rollNumber !== undefined ? String(b.rollNumber || '').trim().toUpperCase() : cur.roll_number;
+  const email = b.email !== undefined ? String(b.email || '').trim().toLowerCase() : cur.email;
+  const department = b.department !== undefined ? (String(b.department || '').trim() || cur.department) : cur.department;
+
+  if (!name) throw new AppError(400, 'BAD_INPUT', 'Teacher name is required.');
+  if (!rollNumber || rollNumber.length < 3) throw new AppError(400, 'BAD_INPUT', 'Valid Staff ID is required.');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError(400, 'BAD_INPUT', 'Valid email is required.');
+
+  let passwordHash = cur.password_hash;
+  if (b.password !== undefined && String(b.password).trim() !== '') {
+    const pw = String(b.password).trim();
+    if (pw.length < 6) throw new AppError(400, 'BAD_INPUT', 'New password must be at least 6 characters.');
+    passwordHash = await bcrypt.hash(pw, 10);
+  }
+
+  try {
+    const { rows: [t] } = await query(
+      `UPDATE users
+          SET name = $2, roll_number = $3, email = $4, password_hash = $5, department = $6
+        WHERE id = $1 AND role = 'teacher'
+        RETURNING id, name, roll_number, email, department, created_at`,
+      [id, name, rollNumber, email, passwordHash, department]
+    );
+    res.json({
+      teacher: {
+        id: t.id,
+        name: t.name,
+        rollNumber: t.roll_number,
+        email: t.email,
+        department: t.department,
+        createdAt: t.created_at,
+      },
+      message: `Faculty member ${t.name} (${t.roll_number}) updated.`,
+    });
+  } catch (e) {
+    if (e.code === '23505') throw new AppError(409, 'DUPLICATE', 'Staff ID or email already belongs to another user.');
+    throw e;
+  }
+}));
+
+router.delete('/teachers/:id', admin, ah(async (req, res) => {
+  const id = parseInt(req.params.id, 10) || 0;
+  const deleted = await tx(async (db) => {
+    const { rows: [cur] } = await db.query(
+      `SELECT id, name, roll_number FROM users WHERE id = $1 AND role = 'teacher' FOR UPDATE`,
+      [id]
+    );
+    if (!cur) throw new AppError(404, 'NOT_FOUND', 'Teacher not found.');
+    const { rows: [attTbl] } = await db.query(`SELECT to_regclass('public.attendance') IS NOT NULL AS ok`);
+    if (attTbl && attTbl.ok) {
+      await db.query('UPDATE attendance SET marked_by = NULL WHERE marked_by = $1', [id]);
+    }
+    await db.query('DELETE FROM users WHERE id = $1', [id]);
+    return cur;
+  });
+  res.json({ message: `Faculty member ${deleted.name} (${deleted.roll_number}) removed.` });
 }));
 
 /* ---------------- Courses ---------------- */

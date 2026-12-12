@@ -20,6 +20,7 @@ import {
   Moon,
   ShieldCheck,
   ClipboardCheck,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -38,6 +39,7 @@ const NAV_BY_ROLE = {
   ],
   admin: [
     { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/admin/users', label: 'Students & Teachers', icon: Users },
     { to: '/admin/courses', label: 'Manage Courses', icon: BookOpen },
     { to: '/admin/challans', label: 'Challan Management', icon: Receipt },
     { to: '/admin/registration', label: 'Registration & Reports', icon: SlidersHorizontal },
