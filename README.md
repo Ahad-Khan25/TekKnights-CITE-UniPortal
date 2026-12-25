@@ -1,4 +1,4 @@
-# University Chaos — Smart Registration & Fee Portal (CITE 2026)
+# UniPortal — High-Concurrency Institutional Enrollment & Fee Platform
 
 **Live Deployment (Render):** https://tekknights-cite-uniportal-2.onrender.com  
 **Repository:** https://github.com/Ahad-Khan25/TekKnights-CITE-UniPortal
@@ -178,3 +178,8 @@ Application screenshots covering the landing page, public verifier, mobile respo
 11. [`10-admin-datesheet-clashes.png`](screenshots/10-admin-datesheet-clashes.png) — Admin date sheet highlighting room & student clashes blocking publication
 12. [`11-admin-challan-management.png`](screenshots/11-admin-challan-management.png) — Admin challan management with status filtering, search, pagination, CSV export, and rejection
 13. [`12-mobile-responsive-student.png`](screenshots/12-mobile-responsive-student.png) — Mobile viewport (`375×812`) responsive layout verification
+
+
+## License
+
+Released under the [MIT License](./LICENSE).
